@@ -195,8 +195,8 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
-test/test_multi_bot.py
-test/config.toml
+tests/manual/test_multi_bot.py
+tests/manual/config/config.toml
 
 YunhuAdapter4OneBot12/
 YunhuPost/

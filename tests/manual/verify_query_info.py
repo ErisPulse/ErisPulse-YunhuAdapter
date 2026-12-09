@@ -4,7 +4,7 @@
 - 离线用例：monkeypatch _web_request 返回空壳 fixture（不依赖真实服务器行为）
 - 在线用例：真实用户 5197892（YingXinche）/ 不存在用户 999999999999999999
 
-运行（仓库根目录）：python test/verify_query_info.py
+运行（仓库根目录）：python tests/manual/verify_query_info.py
 退出码：0 全部通过，1 存在失败
 """
 
