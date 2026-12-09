@@ -26,7 +26,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.3"
+__version__ = "4.6.4"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -687,8 +687,8 @@ class YunhuAdapter(BaseAdapter):
             return await self._adapter.call_api("/group/tag/create", _account_id=self._account_id, **payload)
 
         async def list_group_tags(self, group_id: str) -> dict:
-            """获取群标签列表（GET /group/tag/list）"""
-            raw = await self._bot_request("/group/tag/list", method="GET", query={"groupId": str(group_id)})
+            """获取群标签列表（POST /group/tag/list，平台该端点仅接受 POST）"""
+            raw = await self._bot_request("/group/tag/list", payload={"groupId": str(group_id)})
             return self._adapter._standardize_web_result(raw)
 
         async def edit_group_tag(

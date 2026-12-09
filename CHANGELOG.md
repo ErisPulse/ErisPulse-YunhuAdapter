@@ -33,6 +33,12 @@
 
 ---
 
+## [4.6.4] - 2026/12/09
+
+### 修复
+
+- `Api.list_group_tags` 改为 POST `/group/tag/list`（平台该端点仅接受 POST；此前 GET 打到 404 空响应，被兜底成 `code:-1` 并误报 `retcode=10002`）。`GetTagList` DSL 与 `yunhu.tag.list` 扩展动作本走 POST，不受影响。
+
 ## [4.3.0] - 2026/08/06
 
 ### 新增
