@@ -142,7 +142,7 @@ async def test_onebot_all_events():
         
         if test_user_id:
             Send = sdk.adapter.yunhu.Send.To("user", test_user_id)
-            result = await Send.Markdown(f"""
+            await Send.Markdown(f"""
 ```json
 {formatted_event}
 ```
