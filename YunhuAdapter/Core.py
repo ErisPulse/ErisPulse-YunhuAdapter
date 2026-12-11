@@ -26,7 +26,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.4"
+__version__ = "4.6.5"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -99,6 +99,11 @@ def _build_forward_html(nodes, title: str = "合并聊天记录") -> str:
 PROBE_GROUP_ID = "112869497"
 
 # OneBot12 标准动作名：Yunhu 不支持的（调用时返回 retcode=10002）
+# Api.upload_file 接受的关键字参数（call_api 标准动作路由时过滤）
+_UPLOAD_FILE_PARAMS = frozenset(
+    {"type", "name", "url", "path", "data", "headers", "sha256"}
+)
+
 _UNSUPPORTED_STANDARD_ACTIONS = {
     "get_friend_list",
     "get_group_list",
@@ -106,6 +111,8 @@ _UNSUPPORTED_STANDARD_ACTIONS = {
     "get_group_member_list",
     "set_group_name",
     "leave_group",
+    "upload_file_fragmented",
+    "get_file_fragmented",
 }
 
 
@@ -493,6 +500,13 @@ class YunhuAdapter(BaseAdapter):
 
             :param type: 来源类型（url/path/data）
             :param name: 文件名（用于类别判定，如 "a.jpg"）
+            :param url: 文件 URL（type=url 时必填）
+            :param path: 本地文件路径（type=path 时必填）
+            :param data: 文件字节内容（type=data 时必填）
+            :param headers: 下载 URL 时附加的 HTTP 请求头
+            :param sha256: 期望的 SHA256 校验和（当前实现不校验）
+            :return: 标准响应；成功 data 含 file_id（平台媒体 key）与 name
+            :raises ValueError: 无可用账户时由账户解析抛出
             """
             adapter = self._adapter
             try:
@@ -534,7 +548,13 @@ class YunhuAdapter(BaseAdapter):
             )
 
         async def get_file(self, file_id: str, type: str = "url") -> dict:
-            """获取文件（云湖 file_id 本身即下载 URL）"""
+            """
+            获取文件（云湖 file_id 本身即下载 URL）
+
+            :param file_id: 平台文件标识（下载 URL）
+            :param type: 获取方式（仅 url）
+            :return: 标准响应；data 含 name 与 url
+            """
             return self._adapter.make_response(
                 data={"name": "", "url": str(file_id)}
             )
@@ -2451,8 +2471,20 @@ class YunhuAdapter(BaseAdapter):
         data = await resp.read()
         return data, resp.headers.get("Content-Type", "")
 
-    async def call_api(self, endpoint: str, _account_id: str = None, **params):
-                # 标准字段 account_id 与旧名 _account_id 双兼容（ApiDSL.Using 传标准名）
+    async def call_api(self, endpoint: str, _account_id: str = None, **params) -> dict:
+        """
+        调用云湖 API（标准动作路由 + 平台端点透传）
+
+        不支持的 OneBot12 标准动作返回 retcode=10002；平台真实失败透传
+        retcode=34100（原始响应保留在 raw）。
+
+        :param endpoint: 标准动作名（如 upload_file / get_file）或平台端点（如 /bot/send）
+        :param _account_id: 账户标识（旧参数名，与 params 内 account_id 双兼容）
+        :param params: 动作/端点参数
+        :return: 标准响应字典（status / retcode / data / message_id / message）
+        :raises ValueError: 无可用账户时由账户解析抛出
+        """
+        # 标准字段 account_id 与旧名 _account_id 双兼容（ApiDSL.Using 传标准名）
         account_id = params.pop("account_id", None) or _account_id
         bot_name, bot = self._resolve_account(account_id)
 
@@ -2471,6 +2503,12 @@ class YunhuAdapter(BaseAdapter):
             accepted = set(inspect.signature(api_method).parameters)
             web_params = {k: v for k, v in params.items() if k in accepted}
             return await api_method(**web_params)
+
+        # 1.6 标准文件动作 upload_file → Api.upload_file（image/video/file 自动判类）
+        if endpoint == "upload_file":
+            return await self.Api.Using(bot_name).upload_file(
+                **{k: v for k, v in params.items() if k in _UPLOAD_FILE_PARAMS}
+            )
 
         if endpoint == "get_file":
             file_url = str(params.get("file_id") or params.get("url") or "")

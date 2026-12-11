@@ -349,8 +349,8 @@ info = await yunhu.Api.Using("bot1").get_self_info()
 | `get_self_info()` | 机器人自身信息 | 公开 Web API（bot-info） |
 | `get_user_info(user_id)` | 用户信息（任意用户可查） | 公开 Web API（user/homepage） |
 | `get_group_info(group_id)` | 群信息 | 公开 Web API（group-info） |
-| `upload_file(*, type, name, ...)` | 上传文件（自动判定 image/video/file） | Bot 开放 API |
-| `get_file(file_id)` | 获取文件（file_id 即 URL，自动携带 Referer 下载并返回 base64） | 代理下载 |
+| `upload_file(*, type, name, ...)` | 上传文件（自动判定 image/video/file）；`call_api("upload_file", ...)` 同路由 | Bot 开放 API |
+| `get_file(file_id)` | 获取文件（file_id 即 URL，自动携带 Referer 下载并返回 base64）；`call_api("get_file", ...)` 同路由 | 代理下载 |
 | `delete_message(message_id, *, chat_id, chat_type)` | 撤回消息 | Bot 开放 API（/bot/recall） |
 
 #### 媒体消息与防盗链（4.6.3）
@@ -374,6 +374,7 @@ raw_bytes = base64.b64decode(img["data"]["base64"])
 - `get_friend_list`（Bot 开放 API 的"机器人用户列表"尚在待上线状态）
 - `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
+- `upload_file_fragmented` / `get_file_fragmented`（含 prepare/transfer/finish 阶段方法；云湖无分片传输接口）
 
 ### 平台扩展动作
 
