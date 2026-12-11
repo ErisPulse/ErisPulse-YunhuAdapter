@@ -228,6 +228,8 @@ class YunhuAdapter(BaseAdapter):
     {!--< /tips >!--}
     """
 
+    min_sdk_version = "2.7.1"
+
     ConfigClass = YunhuGlobalConfig
     AccountConfigClass = YunhuBotConfig
     _platform = "yunhu"
