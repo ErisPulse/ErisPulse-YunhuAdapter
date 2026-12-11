@@ -33,6 +33,13 @@
 
 ---
 
+## [4.6.5] - 2026/12/11
+
+### 变更
+
+- `call_api("upload_file")` 路由到 `Api.upload_file` 原生上传（按 image/video/file 自动判类），不再落入平台端点 POST 兜底；`call_api("get_file")` 保持代理下载。
+- `upload_file_fragmented` / `get_file_fragmented` 及阶段方法加入不支持集合，返回 `retcode=10002`；平台真实失败仍透传 `34100`。
+
 ## [4.6.4] - 2026/12/09
 
 ### 修复
