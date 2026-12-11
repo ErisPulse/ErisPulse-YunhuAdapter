@@ -4,6 +4,7 @@ import html as _html
 import inspect
 import io
 import json
+import logging
 import random
 import re
 import time
@@ -27,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.6"
+__version__ = "4.6.7"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -2074,7 +2075,9 @@ class YunhuAdapter(BaseAdapter):
             from importlib.metadata import version as _pkg_version
 
             raw = _pkg_version("ErisPulse")
-        except Exception:
+        except Exception as e:
+            # 框架版本不可读（源码运行/未安装元数据）时跳过检测
+            self._get_logger().debug(f"框架版本检测跳过(无法读取版本): {e}")
             return
         try:
             if self._parse_version(raw) < MIN_FRAMEWORK_VERSION:
@@ -2084,8 +2087,9 @@ class YunhuAdapter(BaseAdapter):
                     "（BaseConverter / Api DSL / spawn_background 等特性），"
                     "部分功能可能不可用，建议升级框架"
                 )
-        except Exception:
-            pass
+        except Exception as e:
+            # 版本号解析失败不阻断加载
+            self._get_logger().debug(f"框架版本解析失败(跳过比较): {raw!r}: {e}")
 
     def _setup_converter(self):
         from .Converter import YunhuConverter
@@ -2163,8 +2167,9 @@ class YunhuAdapter(BaseAdapter):
             info = filetype.guess(sample) if sample else None
             if info:
                 mime = info.mime
-        except Exception:
-            pass
+        except Exception as e:
+            # MIME 探测失败走后缀兜底（软降级）
+            logging.getLogger(__name__).debug(f"filetype MIME 探测失败(走后缀兜底): {e}")
 
         if mime.startswith("image/"):
             return "image"
@@ -2204,8 +2209,9 @@ class YunhuAdapter(BaseAdapter):
                         if sample.startswith(signature):
                             return ext
                 return info.extension
-        except Exception:
-            pass
+        except Exception as e:
+            # 扩展名探测失败走后缀兜底（软降级）
+            logging.getLogger(__name__).debug(f"filetype 扩展名探测失败(走后缀兜底): {e}")
         lower = (filename or "").lower()
         if "." in lower:
             return lower.rsplit(".", 1)[-1] or None
@@ -2816,15 +2822,17 @@ class YunhuAdapter(BaseAdapter):
         finally:
             try:
                 await self.emit_meta("disconnect", self._bot_ids.get(bot_name, ""))
-            except Exception:
-                pass
+            except Exception as e:
+                # 监听退出时 disconnect meta 事件发送失败不阻塞清理
+                self.logger.debug(f"Bot {bot_name} 发送 disconnect meta 失败(忽略): {e}")
             if bot_name in self._ws_connections:
                 ws = self._ws_connections.pop(bot_name)
                 try:
                     if not ws.closed:
                         await asyncio.wait_for(ws.close(), timeout=self.WS_CLOSE_TIMEOUT)
-                except Exception:
-                    pass
+                except Exception as e:
+                    # 重连前关闭失败不阻塞重连流程，引用已弹出
+                    self.logger.debug(f"Bot {bot_name} 重连前关闭连接失败(忽略): {e}")
 
             connected_at = self._ws_connected_at.pop(bot_name, None)
             if connected_at is not None and time.monotonic() - connected_at >= self.WS_STABLE_SECS:
@@ -2959,18 +2967,21 @@ class YunhuAdapter(BaseAdapter):
             try:
                 if not ws.closed:
                     await ws.close()
-            except Exception:
-                pass
+            except Exception as e:
+                # 关闭期连接释放属 best-effort 清理
+                self.logger.debug(f"Bot {bot_name} 关闭 WebSocket 失败(忽略): {e}")
         self._ws_connections.clear()
 
         try:
             await client.close()
-        except Exception:
-            pass
+        except Exception as e:
+            # 关闭期 HTTP 客户端释放属 best-effort 清理
+            self.logger.debug(f"关闭 HTTP 客户端失败(忽略): {e}")
 
         for bot_name, bot in self.enabled_accounts.items():
             try:
                 await self.emit_meta("disconnect", self._bot_ids.get(bot_name, ""))
-            except Exception:
-                pass
+            except Exception as e:
+                # 关闭期 disconnect meta 事件发送失败不阻塞清理
+                self.logger.debug(f"Bot {bot_name} 关闭时发送 disconnect meta 失败(忽略): {e}")
         self.logger.info("云湖适配器已关闭")
