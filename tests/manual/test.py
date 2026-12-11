@@ -1,11 +1,10 @@
 import asyncio
 import json
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Any
 from ErisPulse import sdk
-from ErisPulse.Core.Event import notice
 
 @dataclass
 class TestConfig:
@@ -386,7 +385,7 @@ class TestRunner:
                             data_str = data_str[:500] + "...(已截断)"
                         print(f"    data: {data_str}")
                 else:
-                    print(f"  失败 - 无效响应")
+                    print("  失败 - 无效响应")
                     
         except TestSkipped as e:
             result.execution_time = time.time() - start_time

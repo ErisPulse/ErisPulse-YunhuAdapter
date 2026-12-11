@@ -7,7 +7,6 @@ import types
 import pytest
 
 import YunhuAdapter.Core as core
-from ErisPulse.Core.Bases.websocket import WSMessage
 from YunhuAdapter.Core import YunhuAdapter
 
 
