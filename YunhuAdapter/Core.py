@@ -4,6 +4,7 @@ import html as _html
 import inspect
 import io
 import json
+import random
 import re
 import time
 import urllib.parse
@@ -26,7 +27,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.5"
+__version__ = "4.6.6"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -216,6 +217,22 @@ class YunhuAdapter(BaseAdapter):
     ConfigClass = YunhuGlobalConfig
     AccountConfigClass = YunhuBotConfig
     _platform = "yunhu"
+
+    # ---- WS 重连行为参数（_ws_connect / _ws_listen 使用）----
+    # 退避序列 base*2^(n-1)（含 ±JITTER 比例抖动），封顶 MAX_DELAY；
+    # 连续失败达 MAX_FAILURES 后每次等待 COOLDOWN 秒再试探，不永久停止
+    WS_RECONNECT_BASE_DELAY = 1.0
+    WS_RECONNECT_MAX_DELAY = 60.0
+    WS_RECONNECT_JITTER = 0.2
+    WS_RECONNECT_MAX_FAILURES = 8
+    WS_RECONNECT_COOLDOWN = 300.0
+    # 连接存活 ≥ WS_STABLE_SECS 秒视为稳定，断开后退避计数清零
+    WS_STABLE_SECS = 60.0
+    # WS 心跳 ping 间隔；接收空闲超过 WS_RECEIVE_TIMEOUT 秒判定半开并触发重连
+    WS_HEARTBEAT_SECS = 30.0
+    WS_RECEIVE_TIMEOUT = 90.0
+    # 断开时关闭旧连接的等待上限
+    WS_CLOSE_TIMEOUT = 5.0
 
     class I18nClass(BaseI18n):
         """云湖适配器翻译键声明"""
@@ -2030,6 +2047,8 @@ class YunhuAdapter(BaseAdapter):
         self.ws_base_url = cfg.ws_base_url
         self._ws_tasks: Dict[str, asyncio.Task] = {}
         self._ws_connections: Dict[str, ClientWebSocket] = {}
+        self._ws_reconnect_failures: Dict[str, int] = {}
+        self._ws_connected_at: Dict[str, float] = {}
         self._bot_ids: Dict[str, str] = {}
         self._is_running = False
 
@@ -2694,22 +2713,51 @@ class YunhuAdapter(BaseAdapter):
             self.logger.error(f"Bot {bot_name} 处理事件错误: {str(e)}")
             self.logger.debug(f"原始事件数据: {json.dumps(data, ensure_ascii=False)}")
 
+    def _ws_reconnect_delay(self, failures: int) -> float:
+        """
+        计算第 failures 次连续失败后的重连等待秒数
+
+        退避序列为 WS_RECONNECT_BASE_DELAY * 2^(failures-1)，封顶
+        WS_RECONNECT_MAX_DELAY，叠加 ±WS_RECONNECT_JITTER 比例抖动；
+        failures >= WS_RECONNECT_MAX_FAILURES 时固定返回
+        WS_RECONNECT_COOLDOWN（冷却后继续试探，不永久停止）。
+
+        :param failures: int 连续失败次数（>= 1）
+        :return: float 等待秒数
+        """
+        if failures >= self.WS_RECONNECT_MAX_FAILURES:
+            return self.WS_RECONNECT_COOLDOWN
+        base = min(
+            self.WS_RECONNECT_BASE_DELAY * (2 ** (failures - 1)),
+            self.WS_RECONNECT_MAX_DELAY,
+        )
+        return base * (1.0 + random.uniform(-self.WS_RECONNECT_JITTER, self.WS_RECONNECT_JITTER))
+
     async def _ws_connect(self, bot_name: str):
+        """
+        建立 Bot 的 WS 连接并启动监听（失败自动重连）
+
+        重连等待为指数退避+抖动+上限，连续失败达上限后进入冷却再试探；
+        连接成功后记录建立时刻并派生 _ws_listen 任务。_is_running 为 False
+        时退出循环。
+
+        :param bot_name: str Bot 账户名
+        :return: [None] 无返回值
+        """
         bot = self.accounts.get(bot_name)
         if not bot:
             return
 
         ws_url = f"{self.ws_base_url}?token={bot.token}"
 
-        retry_interval = 5
-
         while self._is_running:
             try:
                 self.logger.info(
                     f"Bot {bot_name} (ID: {self._bot_ids.get(bot_name, '')}) 正在连接WebSocket: {_mask_token(ws_url)}"
                 )
-                ws = await client.ws_connect(ws_url, heartbeat=30)
+                ws = await client.ws_connect(ws_url, heartbeat=self.WS_HEARTBEAT_SECS)
                 self._ws_connections[bot_name] = ws
+                self._ws_connected_at[bot_name] = time.monotonic()
                 self.logger.info(
                     f"Bot {bot_name} (ID: {self._bot_ids.get(bot_name, '')}) WebSocket连接已建立"
                 )
@@ -2719,10 +2767,28 @@ class YunhuAdapter(BaseAdapter):
                 )
                 return
             except Exception as e:
+                if not self._is_running:
+                    return
                 self.logger.error(f"Bot {bot_name} WebSocket连接失败: {str(e)}")
-                await asyncio.sleep(retry_interval)
+                failures = self._ws_reconnect_failures.get(bot_name, 0) + 1
+                self._ws_reconnect_failures[bot_name] = failures
+                delay = self._ws_reconnect_delay(failures)
+                self.logger.info(
+                    f"Bot {bot_name} {delay:.1f}秒后重连（连续失败 {failures} 次）..."
+                )
+                await asyncio.sleep(delay)
 
     async def _ws_listen(self, bot_name: str):
+        """
+        监听 Bot WS 消息流，断开后关闭旧连接并派生重连任务
+
+        接收空闲超过 WS_RECEIVE_TIMEOUT 秒判定半开连接并退出；
+        连接存活超过 WS_STABLE_SECS 视为稳定，断开后退避计数清零，
+        否则计数加一。_is_running 且账户启用 ws 模式时自动重连。
+
+        :param bot_name: str Bot 账户名
+        :return: [None] 无返回值
+        """
         ws = self._ws_connections.get(bot_name)
         bot = self.accounts.get(bot_name)
         if not ws or not bot:
@@ -2730,7 +2796,13 @@ class YunhuAdapter(BaseAdapter):
 
         try:
             while True:
-                msg = await ws.receive()
+                try:
+                    msg = await asyncio.wait_for(ws.receive(), timeout=self.WS_RECEIVE_TIMEOUT)
+                except asyncio.TimeoutError:
+                    self.logger.warning(
+                        f"Bot {bot_name} 接收空闲超过 {self.WS_RECEIVE_TIMEOUT:.0f} 秒，判定半开连接，触发重连"
+                    )
+                    break
                 if msg.type == WSMessage.TEXT:
                     asyncio.create_task(self._ws_handle_message(msg.data, bot_name))
                 elif msg.type == WSMessage.CLOSE:
@@ -2747,13 +2819,18 @@ class YunhuAdapter(BaseAdapter):
             except Exception:
                 pass
             if bot_name in self._ws_connections:
-                ws = self._ws_connections[bot_name]
+                ws = self._ws_connections.pop(bot_name)
                 try:
                     if not ws.closed:
-                        await ws.close()
+                        await asyncio.wait_for(ws.close(), timeout=self.WS_CLOSE_TIMEOUT)
                 except Exception:
                     pass
-                del self._ws_connections[bot_name]
+
+            connected_at = self._ws_connected_at.pop(bot_name, None)
+            if connected_at is not None and time.monotonic() - connected_at >= self.WS_STABLE_SECS:
+                self._ws_reconnect_failures[bot_name] = 0
+            else:
+                self._ws_reconnect_failures[bot_name] = self._ws_reconnect_failures.get(bot_name, 0) + 1
 
             if self._is_running and bot.enabled and bot.mode == "ws":
                 self.logger.info(f"Bot {bot_name} 开始重连WebSocket...")
