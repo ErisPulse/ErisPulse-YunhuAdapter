@@ -149,7 +149,7 @@ async def test_onebot_all_events():
 """)
         if test_group_id: 
             Send = sdk.adapter.yunhu.Send.To("group", test_group_id)
-            result = await Send.Markdown(f"""
+            await Send.Markdown(f"""
 原始事件:
 ```json
 {raw_event}

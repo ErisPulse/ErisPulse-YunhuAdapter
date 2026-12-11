@@ -2701,10 +2701,6 @@ class YunhuAdapter(BaseAdapter):
                 raise ValueError("无效的事件数据结构")
 
             if hasattr(self.adapter, "emit"):
-                bot = None
-                if bot_name:
-                    bot = self.accounts.get(bot_name)
-
                 onebot_event = self.convert(data, self._bot_ids.get(bot_name) if bot_name else None)
                 self.logger.debug(
                     f"Bot {bot_name} OneBot12事件数据: {json.dumps(onebot_event, ensure_ascii=False)}"
