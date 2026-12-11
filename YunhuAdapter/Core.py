@@ -28,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.7"
+__version__ = "4.6.8"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -116,6 +116,19 @@ _UNSUPPORTED_STANDARD_ACTIONS = {
     "upload_file_fragmented",
     "get_file_fragmented",
 }
+
+# get_supported_actions 返回的动作名：适配器侧有本地实现的标准动作。
+# 平台端点与 yunhu.* 扩展透传开放 API；get_status/get_version 未实现
+# （掉入端点透传）；send_message 经 Send DSL 发送；均不列入。
+SUPPORTED_ACTIONS = (
+    "delete_message",
+    "get_file",
+    "get_group_info",
+    "get_self_info",
+    "get_supported_actions",
+    "get_user_info",
+    "upload_file",
+)
 
 
 @dataclass
@@ -598,6 +611,19 @@ class YunhuAdapter(BaseAdapter):
                 chatId=str(chat_id),
                 chatType=str(chat_type),
             )
+
+        async def get_supported_actions(self) -> dict:
+            """获取支持的动作列表（本地可保证集合）
+
+            返回适配器侧有本地实现的标准动作名。delete_message 需额外
+            chat_id/chat_type；get_self_info/get_user_info/get_group_info 走
+            非官方公开 Web API；upload_file/get_file 走开放 API 上传与 CDN 下载。
+            不支持的标准动作返回 10002；平台端点与 yunhu.* 扩展透传开放 API，
+            不列入；send_message 经 Send DSL。
+
+            :return: 标准响应，data 为排序的动作名字符串数组
+            """
+            return self._adapter.make_response(data=list(SUPPORTED_ACTIONS))
 
         # ==================== 官方服务端 API 扩展 ====================
 
@@ -2500,8 +2526,8 @@ class YunhuAdapter(BaseAdapter):
         """
         调用云湖 API（标准动作路由 + 平台端点透传）
 
-        不支持的 OneBot12 标准动作返回 retcode=10002；平台真实失败透传
-        retcode=34100（原始响应保留在 raw）。
+        get_supported_actions 本地应答；不支持的 OneBot12 标准动作返回
+        retcode=10002；平台真实失败透传 retcode=34100（原始响应保留在 raw）。
 
         :param endpoint: 标准动作名（如 upload_file / get_file）或平台端点（如 /bot/send）
         :param _account_id: 账户标识（旧参数名，与 params 内 account_id 双兼容）
@@ -2509,6 +2535,9 @@ class YunhuAdapter(BaseAdapter):
         :return: 标准响应字典（status / retcode / data / message_id / message）
         :raises ValueError: 无可用账户时由账户解析抛出
         """
+        # get_supported_actions 本地应答（不依赖账户与网络）
+        if endpoint == "get_supported_actions":
+            return self.make_response(data=list(SUPPORTED_ACTIONS))
         # 标准字段 account_id 与旧名 _account_id 双兼容（ApiDSL.Using 传标准名）
         account_id = params.pop("account_id", None) or _account_id
         bot_name, bot = self._resolve_account(account_id)

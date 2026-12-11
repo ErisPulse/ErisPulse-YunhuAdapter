@@ -6,9 +6,9 @@ YunhuAdapter 是基于云湖协议构建的适配器，整合了所有云湖功�
 
 ## 文档信息
 
-- 对应模块版本: 4.6.2
+- 对应模块版本: 4.6.8
 - 维护者: ErisPulse
-- 最后更新: 2026-11-10
+- 最后更新: 2026-12-11
 
 ## 基本信息
 
@@ -352,6 +352,18 @@ info = await yunhu.Api.Using("bot1").get_self_info()
 | `upload_file(*, type, name, ...)` | 上传文件（自动判定 image/video/file）；`call_api("upload_file", ...)` 同路由 | Bot 开放 API |
 | `get_file(file_id)` | 获取文件（file_id 即 URL，自动携带 Referer 下载并返回 base64）；`call_api("get_file", ...)` 同路由 | 代理下载 |
 | `delete_message(message_id, *, chat_id, chat_type)` | 撤回消息 | Bot 开放 API（/bot/recall） |
+| `get_supported_actions()` | 支持的动作名列表（本地应答，不依赖账户与网络）；`call_api("get_supported_actions")` 同 | 适配器本地 |
+
+#### 动作声明（get_supported_actions）
+
+data 为排序动作名数组，仅列适配器侧有本地实现的标准动作：
+
+`delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
+
+- `delete_message` 需额外 `chat_id` + `chat_type`（缺省返回 10003）；`upload_file` 自动判定 image/video/file 类别
+- 不支持的标准动作（见下节）返回 10002，不列入声明
+- 平台端点（如 `/bot/send`）与 `yunhu.*` 扩展动作透传开放 API，不列入声明；`get_status` / `get_version` / `get_latest_events` 未实现（掉入端点透传，返回平台错误）
+- `send_message` 经 Send DSL 发送，不在 call_api 动作声明内
 
 #### 媒体消息与防盗链（4.6.3）
 
