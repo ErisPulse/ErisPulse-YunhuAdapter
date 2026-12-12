@@ -363,9 +363,9 @@ data 為排序動作名數組，僅列適配器側有本地實現的標準動作
 `delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
 
 - `delete_message` 需額外 `chat_id` + `chat_type`（缺省返回 10003）；`upload_file` 自動判定 image/video/file 類別
-- 不支援的標準動作（見下節）返回 10002，不列入聲明
-- 平台端點（如 `/bot/send`）與 `yunhu.*` 擴展動作透傳開放 API，不列入聲明；`get_status` / `get_version` / `get_latest_events` 未實現（掉入端點透傳，返回平台錯誤）
-- `send_message` 經 Send DSL 發送，不在 call_api 動作聲明內
+- 未實現的標準動作（見下節）在帳戶解析與網路之前本地返回 10002，不列入聲明
+- 平台端點（如 `/bot/send`）與 `yunhu.*` 擴展動作透傳開放 API，不列入聲明；`get_status` / `get_version` / `get_latest_events` 未實現（本地返回 10002）
+- `send_message` 經 Send DSL 發送，不在 call_api 動作聲明內；`call_api("send_message")` 直調返回 10002
 
 #### 媒體訊息與防盜鏈（4.6.3）
 
@@ -388,6 +388,9 @@ raw_bytes = base64.b64decode(img["data"]["base64"])
 - `get_friend_list`（Bot 開放 API 的"機器人用戶列表"尚在待上線狀態）
 - `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
+- 頻道（Guild）體系動作：`get_guild_info` / `get_guild_list` / `set_guild_name` / `get_guild_member_info` / `get_guild_member_list` / `leave_guild` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `get_channel_member_info` / `get_channel_member_list` / `leave_channel`
+- 元動作 `get_status` / `get_version` / `get_latest_events`
+- `send_message`（僅 `call_api` 直調；發送請走 Send DSL）
 - `upload_file_fragmented` / `get_file_fragmented`（含 prepare/transfer/finish 階段方法；雲湖無分片傳輸介面）
 
 ### 平台擴展動作

@@ -363,9 +363,9 @@ data is a sorted array of action names, listing only standard actions with local
 `delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
 
 - `delete_message` additionally requires `chat_id` + `chat_type` (returns 10003 when missing); `upload_file` auto-detects the image/video/file category
-- Unsupported standard actions (see next section) return 10002 and are not listed in the declaration
-- Platform endpoints (e.g. `/bot/send`) and `yunhu.*` extension actions pass through to the open API and are not listed in the declaration; `get_status` / `get_version` / `get_latest_events` are unimplemented (they fall into endpoint passthrough and return platform errors)
-- `send_message` is sent via the Send DSL and is not in the call_api action declaration
+- Unimplemented standard actions (see next section) return 10002 locally before account resolution and network, and are not listed in the declaration
+- Platform endpoints (e.g. `/bot/send`) and `yunhu.*` extension actions pass through to the open API and are not listed in the declaration; `get_status` / `get_version` / `get_latest_events` are unimplemented (answer 10002 locally)
+- `send_message` is sent via the Send DSL and is not in the call_api action declaration; `call_api("send_message")` answers 10002
 
 #### Media messages and hotlink protection (4.6.3)
 
@@ -388,6 +388,9 @@ The following standard actions have no corresponding Yunhu API; calling them ret
 - `get_friend_list` (the Bot open API's "bot user list" is still pending launch)
 - `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
+- Guild/channel actions: `get_guild_info` / `get_guild_list` / `set_guild_name` / `get_guild_member_info` / `get_guild_member_list` / `leave_guild` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `get_channel_member_info` / `get_channel_member_list` / `leave_channel`
+- Meta actions `get_status` / `get_version` / `get_latest_events`
+- `send_message` (direct `call_api` only; send via the Send DSL)
 - `upload_file_fragmented` / `get_file_fragmented` (including prepare/transfer/finish stage methods; Yunhu has no fragmented transfer interface)
 
 ### Platform extension actions

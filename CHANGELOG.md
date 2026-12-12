@@ -33,6 +33,13 @@
 
 ---
 
+## [4.6.10] - 2026-12-13
+
+### 修复
+
+- `call_api` 对未实现的 OneBot12 标准动作（含 `send_message`、`get_status`/`get_version`/`get_latest_events`、频道体系等 24 个）改为在账户解析与网络之前本地返回 `retcode=10002`，无账户时不再抛 `ValueError`、也不再透传到开放 API 返回平台错误。
+- `call_api("delete_message", ...)` 路由到 `Api.delete_message`（此前掉入 POST 端点透传），与 `get_supported_actions` 声明一致。
+
 ## [4.6.9] - 2026-12-11
 
 ### 新增

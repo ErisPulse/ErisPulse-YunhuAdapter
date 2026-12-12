@@ -363,9 +363,9 @@ data 为排序动作名数组，仅列适配器侧有本地实现的标准动作
 `delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
 
 - `delete_message` 需额外 `chat_id` + `chat_type`（缺省返回 10003）；`upload_file` 自动判定 image/video/file 类别
-- 不支持的标准动作（见下节）返回 10002，不列入声明
-- 平台端点（如 `/bot/send`）与 `yunhu.*` 扩展动作透传开放 API，不列入声明；`get_status` / `get_version` / `get_latest_events` 未实现（掉入端点透传，返回平台错误）
-- `send_message` 经 Send DSL 发送，不在 call_api 动作声明内
+- 未实现的标准动作（见下节）在账户解析与网络之前本地返回 10002，不列入声明
+- 平台端点（如 `/bot/send`）与 `yunhu.*` 扩展动作透传开放 API，不列入声明；`get_status` / `get_version` / `get_latest_events` 未实现（本地返回 10002）
+- `send_message` 经 Send DSL 发送，不在 call_api 动作声明内；`call_api("send_message")` 直调返回 10002
 
 #### 媒体消息与防盗链（4.6.3）
 
@@ -388,6 +388,9 @@ raw_bytes = base64.b64decode(img["data"]["base64"])
 - `get_friend_list`（Bot 开放 API 的"机器人用户列表"尚在待上线状态）
 - `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
+- 频道（Guild）体系动作：`get_guild_info` / `get_guild_list` / `set_guild_name` / `get_guild_member_info` / `get_guild_member_list` / `leave_guild` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `get_channel_member_info` / `get_channel_member_list` / `leave_channel`
+- 元动作 `get_status` / `get_version` / `get_latest_events`
+- `send_message`（仅 `call_api` 直调；发送请走 Send DSL）
 - `upload_file_fragmented` / `get_file_fragmented`（含 prepare/transfer/finish 阶段方法；云湖无分片传输接口）
 
 ### 平台扩展动作

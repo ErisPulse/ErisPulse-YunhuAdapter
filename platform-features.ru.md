@@ -363,9 +363,9 @@ data — отсортированный массив имён действий, 
 `delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
 
 - `delete_message` дополнительно требует `chat_id` + `chat_type` (при отсутствии возвращает 10003); `upload_file` автоматически определяет категорию image/video/file
-- Неподдерживаемые стандартные действия (см. следующий раздел) возвращают 10002 и не включаются в декларацию
-- Платформенные эндпоинты (например, `/bot/send`) и действия-расширения `yunhu.*` пробрасываются в открытый API и не включаются в декларацию; `get_status` / `get_version` / `get_latest_events` не реализованы (попадают в проброс эндпоинтов и возвращают ошибки платформы)
-- `send_message` отправляется через Send DSL и не входит в декларацию действий call_api
+- Не реализованные стандартные действия (см. следующий раздел) локально возвращают 10002 до разрешения аккаунта и сети и не включаются в декларацию
+- Платформенные эндпоинты (например, `/bot/send`) и действия-расширения `yunhu.*` пробрасываются в открытый API и не включаются в декларацию; `get_status` / `get_version` / `get_latest_events` не реализованы (локально возвращают 10002)
+- `send_message` отправляется через Send DSL и не входит в декларацию действий call_api; прямой вызов `call_api("send_message")` возвращает 10002
 
 #### Медиасообщения и защита от хотлинков (4.6.3)
 
@@ -388,6 +388,9 @@ raw_bytes = base64.b64decode(img["data"]["base64"])
 - `get_friend_list` («список пользователей бота» открытого API бота ещё ожидает запуска)
 - `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
+- Действия гильдий/каналов: `get_guild_info` / `get_guild_list` / `set_guild_name` / `get_guild_member_info` / `get_guild_member_list` / `leave_guild` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `get_channel_member_info` / `get_channel_member_list` / `leave_channel`
+- Мета-действия `get_status` / `get_version` / `get_latest_events`
+- `send_message` (только прямой `call_api`; для отправки используйте Send DSL)
 - `upload_file_fragmented` / `get_file_fragmented` (включая поэтапные методы prepare/transfer/finish; у Yunhu нет интерфейса фрагментированной передачи)
 
 ### Платформенные действия-расширения

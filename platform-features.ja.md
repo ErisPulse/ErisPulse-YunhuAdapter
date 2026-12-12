@@ -363,9 +363,9 @@ data はソート済みアクション名配列で、アダプター側にロー
 `delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
 
 - `delete_message` は追加で `chat_id` + `chat_type` が必要（欠落時は 10003 を返す）。`upload_file` は image/video/file カテゴリを自動判定
-- 非対応の標準アクション（次節参照）は 10002 を返し、宣言に含めない
-- プラットフォームエンドポイント（例：`/bot/send`）と `yunhu.*` 拡張アクションはオープン API に透過し、宣言に含めない。`get_status` / `get_version` / `get_latest_events` は未実装（エンドポイント透過に落ち、プラットフォームエラーを返す）
-- `send_message` は Send DSL で送信し、call_api アクション宣言には含めない
+- 未実装の標準アクション（次節参照）はアカウント解決とネットワークの前にローカルで 10002 を返し、宣言に含めない
+- プラットフォームエンドポイント（例：`/bot/send`）と `yunhu.*` 拡張アクションはオープン API に透過し、宣言に含めない。`get_status` / `get_version` / `get_latest_events` は未実装（ローカルで 10002 を返す）
+- `send_message` は Send DSL で送信し、call_api アクション宣言には含めない。`call_api("send_message")` 直呼びは 10002 を返す
 
 #### メディアメッセージとホットリンク防止（4.6.3）
 
@@ -388,6 +388,9 @@ raw_bytes = base64.b64decode(img["data"]["base64"])
 - `get_friend_list`（Bot オープン API の「ボットユーザーリスト」はまだリリース待ち）
 - `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
+- ギルド（Guild）体系アクション：`get_guild_info` / `get_guild_list` / `set_guild_name` / `get_guild_member_info` / `get_guild_member_list` / `leave_guild` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `get_channel_member_info` / `get_channel_member_list` / `leave_channel`
+- メタアクション `get_status` / `get_version` / `get_latest_events`
+- `send_message`（`call_api` 直呼びのみ。送信は Send DSL を使用）
 - `upload_file_fragmented` / `get_file_fragmented`（prepare/transfer/finish 段階メソッドを含む。云湖に分割転送インターフェースなし）
 
 ### プラットフォーム拡張アクション

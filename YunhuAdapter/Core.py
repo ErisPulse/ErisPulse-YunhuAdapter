@@ -28,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.9"
+__version__ = "4.6.10"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -100,26 +100,52 @@ def _build_forward_html(nodes, title: str = "合并聊天记录") -> str:
 # 该群不包含任何机器人，因此请求始终被拒绝，不会产生实际副作用。
 PROBE_GROUP_ID = "112869497"
 
-# OneBot12 标准动作名：Yunhu 不支持的（调用时返回 retcode=10002）
 # Api.upload_file 接受的关键字参数（call_api 标准动作路由时过滤）
 _UPLOAD_FILE_PARAMS = frozenset(
     {"type", "name", "url", "path", "data", "headers", "sha256"}
 )
 
-_UNSUPPORTED_STANDARD_ACTIONS = {
-    "get_friend_list",
-    "get_group_list",
-    "get_group_member_info",
-    "get_group_member_list",
-    "set_group_name",
-    "leave_group",
-    "upload_file_fragmented",
-    "get_file_fragmented",
-}
+# OneBot12 标准动作名全集（ApiDSL 覆盖的动作 + send_message）：
+# call_api 收到未实现的标准动作时本地返回 retcode=10002，不触账户解析与网络
+_STANDARD_ACTIONS = frozenset(
+    {
+        "get_friend_list",
+        "get_group_list",
+        "get_group_member_info",
+        "get_group_member_list",
+        "set_group_name",
+        "leave_group",
+        "get_guild_info",
+        "get_guild_list",
+        "set_guild_name",
+        "get_guild_member_info",
+        "get_guild_member_list",
+        "leave_guild",
+        "get_channel_info",
+        "get_channel_list",
+        "set_channel_name",
+        "get_channel_member_info",
+        "get_channel_member_list",
+        "leave_channel",
+        "upload_file_fragmented",
+        "get_file_fragmented",
+        "get_latest_events",
+        "get_status",
+        "get_version",
+        "send_message",
+        # 以下为标准动作中适配器有本地实现的部分（路由见 call_api / Api 内嵌类）
+        "get_self_info",
+        "get_user_info",
+        "get_group_info",
+        "delete_message",
+        "upload_file",
+        "get_file",
+        "get_supported_actions",
+    }
+)
 
 # get_supported_actions 返回的动作名：适配器侧有本地实现的标准动作。
-# 平台端点与 yunhu.* 扩展透传开放 API；get_status/get_version 未实现
-# （掉入端点透传）；send_message 经 Send DSL 发送；均不列入。
+# 平台端点与 yunhu.* 扩展透传开放 API；send_message 经 Send DSL 发送；均不列入。
 SUPPORTED_ACTIONS = (
     "delete_message",
     "get_file",
@@ -621,7 +647,7 @@ class YunhuAdapter(BaseAdapter):
             chat_id/chat_type；get_self_info/get_user_info/get_group_info 走
             非官方公开 Web API；upload_file/get_file 走开放 API 上传与 CDN 下载。
             不支持的标准动作返回 10002；平台端点与 yunhu.* 扩展透传开放 API，
-            不列入；send_message 经 Send DSL。
+            不列入；send_message 经 Send DSL 发送（call_api 直调返回 10002）。
 
             :return: 标准响应，data 为排序的动作名字符串数组
             """
@@ -2528,28 +2554,30 @@ class YunhuAdapter(BaseAdapter):
         """
         调用云湖 API（标准动作路由 + 平台端点透传）
 
-        get_supported_actions 本地应答；不支持的 OneBot12 标准动作返回
-        retcode=10002；平台真实失败透传 retcode=34100（原始响应保留在 raw）。
+        get_supported_actions 本地应答；未实现的 OneBot12 标准动作（含
+        send_message）先于账户解析本地返回 retcode=10002；平台真实失败透传
+        retcode=34100（原始响应保留在 raw）。
 
         :param endpoint: 标准动作名（如 upload_file / get_file）或平台端点（如 /bot/send）
         :param _account_id: 账户标识（旧参数名，与 params 内 account_id 双兼容）
         :param params: 动作/端点参数
         :return: 标准响应字典（status / retcode / data / message_id / message）
-        :raises ValueError: 无可用账户时由账户解析抛出
+        :raises ValueError: 有本地实现的动作在无可用账户时由账户解析抛出
         """
         # get_supported_actions 本地应答（不依赖账户与网络）
         if endpoint == "get_supported_actions":
             return self.make_response(data=list(SUPPORTED_ACTIONS))
-        # 标准字段 account_id 与旧名 _account_id 双兼容（ApiDSL.Using 传标准名）
-        account_id = params.pop("account_id", None) or _account_id
-        bot_name, bot = self._resolve_account(account_id)
 
-        # 1. 不支持的 OneBot12 标准动作 → retcode=10002
-        if endpoint in _UNSUPPORTED_STANDARD_ACTIONS:
+        # 1. 未实现的 OneBot12 标准动作 → 本地 10002（先于账户解析与网络）
+        if endpoint in _STANDARD_ACTIONS and endpoint not in SUPPORTED_ACTIONS:
             return self.make_error(
                 retcode=10002,
                 message=f"云湖适配器不支持的标准动作: {endpoint}",
             )
+
+        # 标准字段 account_id 与旧名 _account_id 双兼容（ApiDSL.Using 传标准名）
+        account_id = params.pop("account_id", None) or _account_id
+        bot_name, bot = self._resolve_account(account_id)
 
         # 1.5 标准 Web 动作 → Api 内嵌类（公开 Web API 实现）
         # 必须在此路由：掉进下面的 POST 兜底会打机器人 open API（参数风格不认，
@@ -2564,6 +2592,14 @@ class YunhuAdapter(BaseAdapter):
         if endpoint == "upload_file":
             return await self.Api.Using(bot_name).upload_file(
                 **{k: v for k, v in params.items() if k in _UPLOAD_FILE_PARAMS}
+            )
+
+        # 1.7 标准动作 delete_message → Api.delete_message（云湖 /bot/recall 需 chat_id/chat_type）
+        if endpoint == "delete_message":
+            return await self.Api.Using(bot_name).delete_message(
+                str(params.get("message_id") or ""),
+                chat_id=params.get("chat_id"),
+                chat_type=params.get("chat_type"),
             )
 
         if endpoint == "get_file":
