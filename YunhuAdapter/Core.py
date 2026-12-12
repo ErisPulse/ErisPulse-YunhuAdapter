@@ -2009,15 +2009,15 @@ class YunhuAdapter(BaseAdapter):
                 }
                 if migrated:
                     config_mgr.setConfig(key, migrated, immediate=True)
-                    self.logger.info(f"已将旧配置 {old_bots_key} 自动迁移到 {key}")
+                    self._get_logger().info(f"已将旧配置 {old_bots_key} 自动迁移到 {key}")
                     data = migrated
 
         if not data:
             # 尝试从旧顶层格式迁移（Yunhu_Adapter.token）
             old_config = config_mgr.getConfig(self._get_config_key())
             if old_config and "token" in old_config:
-                self.logger.warning("检测到旧格式配置，建议迁移到新格式")
-                self.logger.warning(
+                self._get_logger().warning("检测到旧格式配置，建议迁移到新格式")
+                self._get_logger().warning(
                     "迁移方法：将现有配置移动到 Yunhu_Adapter.accounts.default 下"
                 )
 
@@ -2031,12 +2031,12 @@ class YunhuAdapter(BaseAdapter):
                     }
                 }
                 config_mgr.setConfig(key, data, immediate=True)
-                self.logger.warning(
+                self._get_logger().warning(
                     "已临时加载旧配置为默认账户，请尽快迁移到新格式"
                 )
 
         if not data:
-            self.logger.info("未找到配置文件，创建默认账户配置")
+            self._get_logger().info("未找到配置文件，创建默认账户配置")
             data = {
                 "default": {
                     "token": "",
@@ -2048,21 +2048,21 @@ class YunhuAdapter(BaseAdapter):
             try:
                 config_mgr.setConfig(key, data)
             except Exception as e:
-                self.logger.error(f"保存默认账户配置失败: {str(e)}")
+                self._get_logger().error(f"保存默认账户配置失败: {str(e)}")
 
         accounts = {}
         for name, account_data in data.items():
             if not isinstance(account_data, dict):
                 continue
             if not account_data.get("token"):
-                self.logger.error(f"账户 {name} 缺少token配置，已跳过")
+                self._get_logger().error(f"账户 {name} 缺少token配置，已跳过")
                 continue
 
             instance = dict_to_dataclass(YunhuBotConfig, account_data)
             instance.name = name
             accounts[name] = instance
 
-        self.logger.info(f"云湖适配器初始化完成，共加载 {len(accounts)} 个机器人")
+        self._get_logger().info(f"云湖适配器初始化完成，共加载 {len(accounts)} 个机器人")
         return accounts
 
     def __init__(self, sdk_instance=None):
