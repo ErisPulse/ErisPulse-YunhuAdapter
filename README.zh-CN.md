@@ -9,8 +9,6 @@
 **ErisPulse 云湖适配器 — 企业 IM，WebSocket / Webhook 双模式**
 
 <p>
-  <a href="https://pypi.org/project/ErisPulse-YunhuAdapter/"><img src="https://img.shields.io/pypi/v/ErisPulse-YunhuAdapter?style=for-the-badge&logo=pypi&logoColor=white" alt="PyPI"></a>
-  <a href="https://pypi.org/project/ErisPulse-YunhuAdapter/"><img src="https://img.shields.io/badge/Python-3.10+-FFD43B?style=for-the-badge&logo=python&logoColor=blue" alt="Python"></a>
   <a href="https://github.com/ErisPulse/ErisPulse/blob/main/LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License"></a>
   <img src="https://raw.githubusercontent.com/ErisPulse/.github/main/assets/badges/adapter.svg" alt="ErisPulse">
 </p>
