@@ -28,10 +28,21 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.6.10"
+__version__ = "4.7.0"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
+
+# 官方开放 API 媒体上传体积上限（图片 10MB，视频/文件 20MB）
+MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_VIDEO_FILE_UPLOAD_BYTES = 20 * 1024 * 1024
+
+# 官方文档允许的禁言时长（秒）：0 解除，-1 永久
+GAG_ALLOWED_VALUES = frozenset({0, 600, 3600, 21600, 43200, -1})
+
+# 群成员单查时遍历分页的上限（避免无限翻页）
+MEMBER_SCAN_PAGE_SIZE = 100
+MEMBER_SCAN_MAX_PAGES = 50
 
 
 def _mask_token(url: str) -> str:
@@ -150,9 +161,14 @@ SUPPORTED_ACTIONS = (
     "delete_message",
     "get_file",
     "get_group_info",
+    "get_group_list",
+    "get_group_member_info",
+    "get_group_member_list",
     "get_self_info",
+    "get_status",
     "get_supported_actions",
     "get_user_info",
+    "get_version",
     "upload_file",
 )
 
@@ -386,7 +402,7 @@ class YunhuAdapter(BaseAdapter):
             return self.get("yunhu_menu", {}).get("id", "")
 
         def get_setting(self) -> dict:
-            """获取机器人设置事件的设置数据（yunhu_setting）"""
+            """获取机器人设置事件的设置数据（yunhu_setting，解析失败时为原始字符串）"""
             return self.get("yunhu_setting", {}) or {}
 
         def is_command_message(self) -> bool:
@@ -445,42 +461,102 @@ class YunhuAdapter(BaseAdapter):
             except Exception as e:
                 return {"code": -1, "msg": f"Web API 请求异常: {e}"}
 
+        async def _official_get(self, path: str, query: Optional[dict] = None) -> dict:
+            """
+            调用官方服务端 GET 接口（chat-go.jwzhd.com/open-apis，token 鉴权）
+
+            始终返回原始 {code, msg, data} 结构；异常时返回 {"code": -1, "msg": ...}。
+
+            :param path: API 路径（如 "/bot/info"）
+            :param query: URL 查询参数（token 自动附加）
+            """
+            adapter = self._adapter
+            bot_name, bot = adapter._resolve_account(self._account_id)
+            params = dict(query or {})
+            params["token"] = bot.token
+            url = f"{adapter.base_url}{path}"
+            try:
+                resp = await client.get(url, params=params)
+                return await resp.json()
+            except ClientTimeoutError:
+                return {"code": -1, "msg": f"官方API请求超时: {path}"}
+            except ClientError as e:
+                return {"code": -1, "msg": f"官方API网络错误: {e}"}
+            except Exception as e:
+                return {"code": -1, "msg": f"官方API请求异常: {e}"}
+
+        def _open_error(self, raw: dict, *, missing_retcode: int = 34100) -> dict:
+            """
+            将官方开放 API 错误码转换为标准 retcode
+
+            1002 参数错误 → 10003；1003 未授权按调用方语义处理（默认 34100）；
+            1004/1005/1007 与其它失败统一 34100，原始响应保留在 raw。
+
+            :param raw: 平台原始响应（含 code/msg）
+            :param missing_retcode: code=1003 时使用的 retcode（资源不存在场景传 10002）
+            """
+            code = raw.get("code") if isinstance(raw, dict) else None
+            message = raw.get("msg", "平台请求失败") if isinstance(raw, dict) else str(raw)
+            if code == 1002:
+                return self._adapter.make_error(retcode=10003, message=message, raw=raw)
+            if code == 1003:
+                return self._adapter.make_error(retcode=missing_retcode, message=message, raw=raw)
+            return self._adapter.make_error(retcode=34100, message=message, raw=raw)
+
         async def get_self_info(self) -> dict:
-            """获取机器人自身信息（通过公开 bot-info 接口）"""
-            bot_name, _ = self._adapter._resolve_account(self._account_id)
-            bot_id = self._adapter._bot_ids.get(bot_name, "")
-            if not bot_id:
-                return self._adapter.make_error(
-                    retcode=35000, message="机器人 ID 尚未探测到"
+            """
+            获取机器人自身信息
+
+            优先使用官方 GET /bot/info（无需 botId，含停用/封禁状态）；
+            官方接口不可用时回退到公开 bot-info Web API（需已探测 botId）。
+            """
+            adapter = self._adapter
+            bot_name, _ = adapter._resolve_account(self._account_id)
+            raw = await self._official_get("/bot/info")
+            if raw.get("code") == 1:
+                d = raw.get("data") or {}
+                user_id = str(d.get("botId") or "")
+                user_name = d.get("nickname", "")
+                data = {
+                    "user_id": user_id,
+                    "user_name": user_name,
+                    "user_displayname": user_name,
+                    "user_avatar": d.get("avatarUrl", ""),
+                    "introduction": d.get("introduction", ""),
+                    "is_stop": d.get("isStop", 0),
+                    "is_banned": bool(d.get("isBanned", False)),
+                    "ban_end_time": d.get("banEndTime", 0),
+                    "ban_reason": d.get("banReason", ""),
+                }
+                adapter.logger.info(
+                    f"Api.get_self_info: bot_id={user_id}, nickname={user_name}, "
+                    f"is_banned={data['is_banned']}"
                 )
-            raw = await self._web_request(
-                "/v1/bot/bot-info", {"botId": str(bot_id)}
-            )
-            if raw.get("code") != 1:
-                return self._adapter.make_error(
-                    retcode=34100, message=raw.get("msg", "获取机器人信息失败"), raw=raw
-                )
-            bot = raw.get("data", {}).get("bot", {})
-            if self._adapter._web_entity_missing(raw, "bot", "botId"):
-                return self._adapter.make_error(
-                    retcode=10002, message=f"机器人不存在: {bot_id}", raw=raw
-                )
-            user_id = str(bot.get("botId") or "")
-            user_name = bot.get("nickname", "")
-            data = {
-                "user_id": user_id,
-                "user_name": user_name,
-                "user_displayname": user_name,
-                "user_avatar": bot.get("avatarUrl", ""),
-                "introduction": bot.get("introduction", ""),
-                "headcount": bot.get("headcount", 0),
-                "private": bot.get("private", 0),
-            }
-            self._adapter.logger.info(
-                f"Api.get_self_info: bot_id={user_id}, nickname={user_name}, "
-                f"headcount={data['headcount']}"
-            )
-            return self._adapter.make_response(data=data, raw=raw)
+                return adapter.make_response(data=data, raw=raw)
+
+            # 回退：旧公开 Web API（需 bot_id）
+            bot_id = adapter._bot_ids.get(bot_name, "")
+            if bot_id:
+                legacy = await self._web_request("/v1/bot/bot-info", {"botId": str(bot_id)})
+                if legacy.get("code") == 1:
+                    bot = legacy.get("data", {}).get("bot", {})
+                    if not adapter._web_entity_missing(legacy, "bot", "botId"):
+                        user_id = str(bot.get("botId") or "")
+                        user_name = bot.get("nickname", "")
+                        data = {
+                            "user_id": user_id,
+                            "user_name": user_name,
+                            "user_displayname": user_name,
+                            "user_avatar": bot.get("avatarUrl", ""),
+                            "introduction": bot.get("introduction", ""),
+                            "headcount": bot.get("headcount", 0),
+                            "private": bot.get("private", 0),
+                        }
+                        adapter.logger.info(
+                            f"Api.get_self_info(legacy): bot_id={user_id}, nickname={user_name}"
+                        )
+                        return adapter.make_response(data=data, raw=legacy)
+            return self._open_error(raw)
 
         async def get_user_info(self, user_id: str) -> dict:
             """获取用户信息（通过公开 user/homepage 接口，任意用户可查）"""
@@ -516,32 +592,201 @@ class YunhuAdapter(BaseAdapter):
             return self._adapter.make_response(data=data, raw=raw)
 
         async def get_group_info(self, group_id: str) -> dict:
-            """获取群信息（通过公开 group-info 接口）"""
-            raw = await self._web_request(
-                "/v1/group/group-info", {"groupId": str(group_id)}
-            )
+            """
+            获取群信息（官方 GET /group/info）
+
+            :param group_id: 群 ID
+            :return: 标准响应；data 含群资料、消息类型限制、封禁状态与机器人权限
+            """
+            raw = await self._official_get("/group/info", {"groupId": str(group_id)})
             if raw.get("code") != 1:
-                return self._adapter.make_error(
-                    retcode=34100, message=raw.get("msg", "获取群信息失败"), raw=raw
-                )
-            g = raw.get("data", {}).get("group", {})
-            if self._adapter._web_entity_missing(raw, "group", "groupId"):
-                return self._adapter.make_error(
-                    retcode=10002, message=f"群不存在: {group_id}", raw=raw
-                )
+                # 1003 表示机器人未加入该群或群不存在，按资源不存在处理
+                return self._open_error(raw, missing_retcode=10002)
+            g = raw.get("data") or {}
+            permissions = g.get("permissions") or {}
             data = {
                 "group_id": str(g.get("groupId", "")),
                 "group_name": g.get("name", ""),
                 "group_avatar": g.get("avatarUrl", ""),
                 "group_introduction": g.get("introduction", ""),
                 "group_member_count": g.get("headcount", 0),
-                "group_create_by": g.get("createBy", ""),
+                # 官方接口不再返回创建者，保留旧字段以兼容既有消费方
+                "group_create_by": "",
+                "msg_type_limit": g.get("msgTypeLimit", ""),
+                "is_banned": bool(g.get("isBanned", False)),
+                "ban_end_time": g.get("banEndTime", 0),
+                "ban_reason": g.get("banReason", ""),
+                "permissions": {
+                    "allow_edit_group_info": permissions.get("allowEditGroupInfo", 0),
+                    "allow_gag_member": permissions.get("allowGagMember", 0),
+                    "allow_remove_member": permissions.get("allowRemoveMember", 0),
+                    "allow_group_tag_manage": permissions.get("allowGroupTagManage", 0),
+                    "allow_get_group_members": permissions.get("allowGetGroupMembers", 0),
+                },
             }
             self._adapter.logger.info(
                 f"Api.get_group_info: group_id={data['group_id']}, "
                 f"name={data['group_name']}, member_count={data['group_member_count']}"
             )
             return self._adapter.make_response(data=data, raw=raw)
+
+        async def get_group_list(self, page: int = 1, size: int = 20) -> dict:
+            """
+            获取机器人所在群列表（官方 GET /bot/groups）
+
+            :param page: 页码（1–1000000）
+            :param size: 每页条数（1–100）
+            :return: 标准响应；data 为群信息数组（group_id/group_name/group_avatar）
+            """
+            raw = await self._official_get(
+                "/bot/groups", {"page": int(page), "size": int(size)}
+            )
+            if raw.get("code") != 1:
+                return self._open_error(raw)
+            d = raw.get("data") or {}
+            data = [
+                {
+                    "group_id": str(item.get("groupId", "")),
+                    "group_name": item.get("name", ""),
+                    "group_avatar": item.get("avatarUrl", ""),
+                }
+                for item in (d.get("list") or [])
+                if isinstance(item, dict)
+            ]
+            self._adapter.logger.info(
+                f"Api.get_group_list: page={d.get('page', page)}, size={d.get('size', size)}, "
+                f"total={d.get('total', len(data))}, returned={len(data)}"
+            )
+            return self._adapter.make_response(data=data, raw=raw)
+
+        @staticmethod
+        def _map_member_role(user_level: str) -> str:
+            """官方 userLevel（owner/admin/member）→ OneBot12 role"""
+            return {"owner": "owner", "admin": "admin", "member": "member"}.get(
+                user_level, "member"
+            )
+
+        async def _fetch_member_page(self, group_id: str, page: int, size: int) -> dict:
+            raw = await self._official_get(
+                "/group/members",
+                {"groupId": str(group_id), "page": int(page), "size": int(size)},
+            )
+            if raw.get("code") != 1:
+                return {"__error__": self._open_error(raw, missing_retcode=34100)}
+            return raw.get("data") or {}
+
+        async def get_group_member_list(
+            self, group_id: str, page: int = 1, size: int = 100
+        ) -> dict:
+            """
+            获取群成员列表（官方 GET /group/members）
+
+            需要群主/管理员在群内开启「允许获取群成员列表」（allowGetGroupMembers）。
+
+            :param group_id: 群 ID
+            :param page: 页码（1–1000000）
+            :param size: 每页条数（1–100）
+            :return: 标准响应；data 为成员数组（user_id/user_name/user_displayname/user_avatar/role）
+            """
+            data = await self._fetch_member_page(group_id, page, size)
+            if "__error__" in data:
+                return data["__error__"]
+            members = []
+            for item in data.get("list") or []:
+                if not isinstance(item, dict):
+                    continue
+                nickname = item.get("nickname", "")
+                group_nickname = item.get("groupNickname", "")
+                members.append(
+                    {
+                        "user_id": str(item.get("userId", "")),
+                        "user_name": nickname,
+                        "user_displayname": group_nickname or nickname,
+                        "user_avatar": item.get("avatarUrl", ""),
+                        "group_nickname": group_nickname,
+                        "role": self._map_member_role(item.get("userLevel", "")),
+                    }
+                )
+            self._adapter.logger.info(
+                f"Api.get_group_member_list: group_id={group_id}, "
+                f"page={data.get('page', page)}, total={data.get('total', len(members))}, "
+                f"returned={len(members)}"
+            )
+            return self._adapter.make_response(data=members, raw=data)
+
+        async def get_group_member_info(self, group_id: str, user_id: str) -> dict:
+            """
+            获取单个群成员信息（按 user_id 分页扫描 /group/members）
+
+            :param group_id: 群 ID
+            :param user_id: 用户 ID
+            :return: 标准响应；未找到返回 10002
+            """
+            target = str(user_id)
+            for page in range(1, MEMBER_SCAN_MAX_PAGES + 1):
+                data = await self._fetch_member_page(
+                    group_id, page, MEMBER_SCAN_PAGE_SIZE
+                )
+                if "__error__" in data:
+                    return data["__error__"]
+                for item in data.get("list") or []:
+                    if isinstance(item, dict) and str(item.get("userId", "")) == target:
+                        nickname = item.get("nickname", "")
+                        group_nickname = item.get("groupNickname", "")
+                        return self._adapter.make_response(
+                            data={
+                                "user_id": target,
+                                "user_name": nickname,
+                                "user_displayname": group_nickname or nickname,
+                                "user_avatar": item.get("avatarUrl", ""),
+                                "group_nickname": group_nickname,
+                                "role": self._map_member_role(item.get("userLevel", "")),
+                            },
+                            raw=data,
+                        )
+                total = int(data.get("total") or 0)
+                size = int(data.get("size") or MEMBER_SCAN_PAGE_SIZE)
+                if page * size >= total:
+                    break
+            return self._adapter.make_error(
+                retcode=10002, message=f"群 {group_id} 中未找到成员: {user_id}"
+            )
+
+        async def get_status(self) -> dict:
+            """获取运行状态（本地状态，不触网络）"""
+            adapter = self._adapter
+            bots = []
+            for name, bot in (adapter._accounts_data or {}).items():
+                if not getattr(bot, "enabled", True):
+                    continue
+                online = (
+                    name in adapter._ws_connections
+                    if getattr(bot, "mode", "ws") == "ws"
+                    else adapter._is_running
+                )
+                bots.append(
+                    {
+                        "self": {
+                            "platform": adapter.platform,
+                            "user_id": adapter._bot_ids.get(name, ""),
+                            "account_id": name,
+                        },
+                        "online": bool(online),
+                    }
+                )
+            return adapter.make_response(
+                data={"good": any(item["online"] for item in bots), "bots": bots}
+            )
+
+        async def get_version(self) -> dict:
+            """获取适配器版本信息"""
+            return self._adapter.make_response(
+                data={
+                    "impl": "ErisPulse-YunhuAdapter",
+                    "version": __version__,
+                    "onebot_version": "12",
+                }
+            )
 
         async def upload_file(
             self,
@@ -576,6 +821,19 @@ class YunhuAdapter(BaseAdapter):
                 return adapter.make_error(retcode=10003, message=f"读取文件失败: {e}")
 
             category = adapter._detect_category(name, file_bytes)
+            limit = (
+                MAX_IMAGE_UPLOAD_BYTES
+                if category == "image"
+                else MAX_VIDEO_FILE_UPLOAD_BYTES
+            )
+            if len(file_bytes) > limit:
+                return adapter.make_error(
+                    retcode=10003,
+                    message=(
+                        f"文件过大: {len(file_bytes) / 1024 / 1024:.2f}MB "
+                        f"(限制: {limit / 1024 / 1024:.0f}MB)"
+                    ),
+                )
             upload_endpoint_map = {
                 "image": "/image/upload",
                 "video": "/video/upload",
@@ -747,7 +1005,19 @@ class YunhuAdapter(BaseAdapter):
             return await self._adapter.call_api("/bot/board-all-dismiss", _account_id=self._account_id)
 
         async def gag_group_member(self, group_id: str, user_id: str, gag_seconds: int) -> dict:
-            """群成员禁言（POST /group/gag-member，gag 为禁言秒数，0 为解除）"""
+            """
+            群成员禁言（POST /group/gag-member）
+
+            :param gag_seconds: 禁言秒数，仅允许 0（解除）/600/3600/21600/43200/-1（永久）
+            """
+            if gag_seconds not in GAG_ALLOWED_VALUES:
+                return self._adapter.make_error(
+                    retcode=10003,
+                    message=(
+                        f"禁言时长无效: {gag_seconds}，"
+                        f"仅支持 {sorted(GAG_ALLOWED_VALUES)}"
+                    ),
+                )
             return await self._adapter.call_api(
                 "/group/gag-member", _account_id=self._account_id,
                 groupId=str(group_id), userId=str(user_id), gag=int(gag_seconds),
@@ -861,8 +1131,11 @@ class YunhuAdapter(BaseAdapter):
             """
             按钮结构归一化：通用标准 rows → 云湖原生 buttons；原生结构原样透传（向后兼容）
 
-            - callback → {"label", "action_type": 2, "action": "button_click", "value": data}
-            - link     → {"label", "action_type": 1, "url": data}
+            - link     → {"text", "actionType": 1, "url": data}
+            - callback → {"text", "actionType": 3, "value": data}（点击汇报）
+            - copy     → {"text", "actionType": 2, "value": data}（复制文本）
+
+            原生结构指已含 ``actionType``/``action_type`` 字段的按钮对象。
             """
             if not isinstance(buttons, list):
                 return buttons
@@ -873,22 +1146,34 @@ class YunhuAdapter(BaseAdapter):
                     flat = buttons
                 if not flat or not isinstance(flat[0], dict):
                     return buttons
-                if all("action_type" in b or "label" not in b for b in flat):
+                if all(
+                    isinstance(b, dict)
+                    and ("actionType" in b or "action_type" in b)
+                    for b in flat
+                ):
                     return buttons  # 原生结构
                 normalized = []
                 for b in flat:
                     if not isinstance(b, dict):
                         continue
-                    label = b.get("label", "")
-                    if b.get("type") == "link":
-                        normalized.append({"label": label, "action_type": 1, "url": b.get("data", "")})
+                    label = b.get("label", b.get("text", ""))
+                    btn_type = b.get("type", "callback")
+                    if btn_type == "link":
+                        normalized.append(
+                            {"text": label, "actionType": 1, "url": b.get("data", b.get("url", ""))}
+                        )
+                    elif btn_type == "copy":
+                        normalized.append(
+                            {"text": label, "actionType": 2, "value": b.get("data", b.get("value", ""))}
+                        )
                     else:
-                        normalized.append({
-                            "label": label,
-                            "action_type": 2,
-                            "action": b.get("action", "button_click"),
-                            "value": b.get("value", b.get("data", "")),
-                        })
+                        normalized.append(
+                            {
+                                "text": label,
+                                "actionType": 3,
+                                "value": b.get("data", b.get("value", "")),
+                            }
+                        )
                 return normalized
             except (TypeError, AttributeError):
                 return buttons
@@ -926,7 +1211,8 @@ class YunhuAdapter(BaseAdapter):
             return f"@{name}({uid})"
 
         def _build_content_with_modifiers(
-            self, text: str, content_type: str, buttons: List = None
+            self, text: str, content_type: str, buttons: List = None,
+            at_ids: Optional[List[str]] = None,
         ) -> Dict:
             result = {"text": text}
             if self._at_user_ids:
@@ -934,6 +1220,10 @@ class YunhuAdapter(BaseAdapter):
                     self._format_at_text(uid) for uid in self._at_user_ids
                 )
                 result["text"] = at_text + " " + result["text"]
+            # 官方 @ 通知：content.at 为用户 ID 列表（仅 group 生效）
+            mention_ids = [str(uid) for uid in (at_ids or []) if str(uid)]
+            if mention_ids and self._target_type == "group":
+                result["at"] = mention_ids
             resolved_buttons = self._buttons if self._buttons is not None else buttons
             if resolved_buttons is not None:
                 result["buttons"] = resolved_buttons
@@ -1542,12 +1832,14 @@ class YunhuAdapter(BaseAdapter):
 
             if seg_type in ["text", "mention"]:
                 text_parts = []
+                mention_ids: List[str] = list(at_user_ids)
                 for segment in msg_group:
                     s_type = segment.get("type", "")
                     s_data = segment.get("data", {})
                     if s_type == "text":
                         text_parts.append(s_data.get("text", ""))
                     elif s_type == "mention":
+                        mention_ids.append(str(s_data.get("user_id", "") or ""))
                         at_text = self._format_at_text(
                             s_data.get("user_id", ""), s_data.get("user_name")
                         )
@@ -1574,7 +1866,10 @@ class YunhuAdapter(BaseAdapter):
                 )
 
                 return await self._do_send_text(
-                    text, buttons=param_buttons, parent_id=param_parent_id
+                    text,
+                    buttons=param_buttons,
+                    parent_id=param_parent_id,
+                    at_ids=[uid for uid in mention_ids if uid],
                 )
 
             seg_data = first_segment.get("data", {})
@@ -1638,12 +1933,14 @@ class YunhuAdapter(BaseAdapter):
                     "markdown",
                     buttons=param_buttons,
                     parent_id=param_parent_id,
+                    at_ids=at_user_ids,
                 )
 
             elif seg_type == "html":
                 html_text = seg_data.get("html", "")
                 return await self._do_send_text_like(
-                    html_text, "html", buttons=param_buttons, parent_id=param_parent_id
+                    html_text, "html", buttons=param_buttons,
+                    parent_id=param_parent_id, at_ids=at_user_ids,
                 )
 
             elif seg_type == "a2ui":
@@ -1670,7 +1967,10 @@ class YunhuAdapter(BaseAdapter):
                 self._adapter.logger.warning(f"忽略不支持的消息段: {seg_type}")
                 return None
 
-        def _do_send_text(self, text: str, buttons: List = None, parent_id: str = ""):
+        def _do_send_text(
+            self, text: str, buttons: List = None, parent_id: str = "",
+            at_ids: Optional[List[str]] = None,
+        ):
             if not isinstance(text, str):
                 try:
                     text = str(text)
@@ -1693,7 +1993,7 @@ class YunhuAdapter(BaseAdapter):
                     recvType=self._target_type,
                     contentType="text",
                     content=self._build_content_with_modifiers(
-                        text, "text", buttons=buttons
+                        text, "text", buttons=buttons, at_ids=at_ids
                     ),
                     parentId=self._get_parent_id(parent_id),
                 )
@@ -1705,6 +2005,7 @@ class YunhuAdapter(BaseAdapter):
             content_type: str,
             buttons: List = None,
             parent_id: str = "",
+            at_ids: Optional[List[str]] = None,
         ):
             if not isinstance(text, str):
                 try:
@@ -1728,7 +2029,7 @@ class YunhuAdapter(BaseAdapter):
                     recvType=self._target_type,
                     contentType=content_type,
                     content=self._build_content_with_modifiers(
-                        text, content_type, buttons=buttons
+                        text, content_type, buttons=buttons, at_ids=at_ids
                     ),
                     parentId=self._get_parent_id(parent_id),
                 )
@@ -1943,6 +2244,19 @@ class YunhuAdapter(BaseAdapter):
                 )
 
             # 2. 类型检测 + 构建上传文件名
+            limit = (
+                MAX_IMAGE_UPLOAD_BYTES
+                if content_type == "image"
+                else MAX_VIDEO_FILE_UPLOAD_BYTES
+            )
+            if len(file_bytes) > limit:
+                return self._adapter.make_error(
+                    retcode=10003,
+                    message=(
+                        f"文件发送失败: 文件过大 {len(file_bytes) / 1024 / 1024:.2f}MB "
+                        f"(限制: {limit / 1024 / 1024:.0f}MB)"
+                    ),
+                )
             ext = self._adapter._detect_extension(file_bytes, file_name)
             upload_filename = self._adapter._build_upload_filename(
                 file_name, content_type, ext
@@ -2538,7 +2852,17 @@ class YunhuAdapter(BaseAdapter):
         )
 
     # 标准 Web 动作：Api 内嵌类经公开 Web API 实现（非机器人 open API）
-    _STANDARD_WEB_ACTIONS = ("get_self_info", "get_user_info", "get_group_info")
+    _STANDARD_WEB_ACTIONS = ("get_self_info", "get_user_info")
+
+    # 标准动作：Api 内嵌类经官方开放 API 实现
+    _LOCAL_ACTIONS = (
+        "get_group_info",
+        "get_group_list",
+        "get_group_member_info",
+        "get_group_member_list",
+        "get_status",
+        "get_version",
+    )
 
     # 云湖媒体 CDN 防盗链：裸 GET 403，必须携带客户端 Referer
     MEDIA_REFERER = "https://im.jwzhd.com/"
@@ -2587,6 +2911,14 @@ class YunhuAdapter(BaseAdapter):
             accepted = set(inspect.signature(api_method).parameters)
             web_params = {k: v for k, v in params.items() if k in accepted}
             return await api_method(**web_params)
+
+        # 1.55 标准动作 → Api 内嵌类（官方开放 API 实现）
+        if endpoint in self._LOCAL_ACTIONS:
+            api = self.Api.Using(bot_name)
+            api_method = getattr(api, endpoint)
+            accepted = set(inspect.signature(api_method).parameters)
+            local_params = {k: v for k, v in params.items() if k in accepted}
+            return await api_method(**local_params)
 
         # 1.6 标准文件动作 upload_file → Api.upload_file（image/video/file 自动判类）
         if endpoint == "upload_file":
@@ -2946,7 +3278,19 @@ class YunhuAdapter(BaseAdapter):
             )
 
     async def _detect_bot_id(self, token: str) -> Optional[str]:
-        """向空群发送消息，从拒绝错误中解析出机器人ID。"""
+        """通过官方 GET /bot/info 获取机器人 ID；失败时回退到空群探测。"""
+        try:
+            resp = await client.get(
+                f"{self.base_url}/bot/info", params={"token": token}
+            )
+            raw = await resp.json()
+            bot_id = str((raw.get("data") or {}).get("botId") or "")
+            if raw.get("code") == 1 and bot_id:
+                self.logger.info(f"官方接口获取到机器人ID: {bot_id}")
+                return bot_id
+        except Exception as e:
+            self.logger.debug(f"官方 bot/info 获取 bot_id 失败，回退探测: {e}")
+
         try:
             resp = await self._net_request(
                 "POST", "/bot/send",

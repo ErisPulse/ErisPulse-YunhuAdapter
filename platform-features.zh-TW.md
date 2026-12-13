@@ -8,9 +8,9 @@ YunhuAdapter 是基於雲湖協定構建的適配器，整合了所有雲湖功�
 
 ## 文件資訊
 
-- 對應模組版本: 4.6.8
+- 對應模組版本: 4.7.0
 - 維護者: ErisPulse
-- 最後更新: 2026-12-11
+- 最後更新: 2026-12-13
 
 ## 基本資訊
 
@@ -59,6 +59,20 @@ async def handle_button(event):
 ```
 
 > 完整標準說明見 跨平台交互組件標準。
+
+## v4.7.0 官方開放 API 升級
+
+本版本對齊雲湖官方文件 v2 的服務端 API 與事件欄位：
+
+- **官方群組查詢**：`get_group_list`（GET /bot/groups）、`get_group_member_list` / `get_group_member_info`（GET /group/members，需群主/管理員開啟成員列表授權）
+- **機器人資訊官方化**：`get_self_info` 使用 GET /bot/info（含停用/封禁狀態）；bot_id 取得改用官方介面，空群探測僅作備援
+- **群資訊官方化**：`get_group_info` 使用 GET /group/info，返回權限、訊息類型限制與封禁狀態
+- **@ 通知**：群訊息發送寫入 `content.at` 用戶 ID 列表
+- **按鈕規範**：標準化按鈕列輸出 `text` / `actionType`（1 跳轉、2 複製、3 點擊匯報）；原生 `{text, actionType}` 結構原樣透傳
+- **內容類型**：新增文章 `yunhu_post`、音視訊通話 `yunhu_live` 與未知類型降級段 `yunhu_content`
+- **錯誤碼**：平台 1002 → 10003；1003/1004/1005/1007 → 34100（message 透傳）
+- **媒體限制**：上傳圖片 10MB、影片/文件 20MB；禁言時長僅接受 0/600/3600/21600/43200/-1
+- **未識別事件**：改為 `notice` + `detail_type="yunhu.unrecognized_event"`（不再產出 `type="unknown"`）
 
 ## 標準化對齊（4.6.2）
 
@@ -348,23 +362,28 @@ info = await yunhu.Api.Using("bot1").get_self_info()
 
 | 方法 | 說明 | 資料來源 |
 |------|------|---------|
-| `get_self_info()` | 機器人自身資訊 | 公開 Web API（bot-info） |
+| `get_self_info()` | 機器人自身資訊 | 官方開放 API（GET /bot/info；失敗回退公開 Web API） |
 | `get_user_info(user_id)` | 用戶資訊（任意用戶可查） | 公開 Web API（user/homepage） |
-| `get_group_info(group_id)` | 群資訊 | 公開 Web API（group-info） |
-| `upload_file(*, type, name, ...)` | 上傳文件（自動判定 image/video/file）；`call_api("upload_file", ...)` 同路由 | Bot 開放 API |
+| `get_group_info(group_id)` | 群資訊（資料/權限/封禁/訊息類型限制） | 官方開放 API（GET /group/info） |
+| `get_group_list(page=1, size=20)` | 機器人所在群列表 | 官方開放 API（GET /bot/groups） |
+| `get_group_member_list(group_id, page=1, size=100)` | 群成員列表（需成員列表授權） | 官方開放 API（GET /group/members） |
+| `get_group_member_info(group_id, user_id)` | 單個群成員資訊（分頁掃描匹配） | 官方開放 API（GET /group/members） |
+| `upload_file(*, type, name, ...)` | 上傳文件（image/video/file，圖片 10MB、影片/文件 20MB 上限）；`call_api("upload_file", ...)` 同路由 | Bot 開放 API |
 | `get_file(file_id)` | 獲取文件（file_id 即 URL，自動攜帶 Referer 下載並返回 base64）；`call_api("get_file", ...)` 同路由 | 代理下載 |
 | `delete_message(message_id, *, chat_id, chat_type)` | 撤回訊息 | Bot 開放 API（/bot/recall） |
+| `get_status()` | 執行狀態（本地應答） | 適配器本地 |
+| `get_version()` | 版本資訊（本地應答） | 適配器本地 |
 | `get_supported_actions()` | 支援的動作名列表（本地應答，不依賴帳戶與網路）；`call_api("get_supported_actions")` 同 | 適配器本地 |
 
 #### 動作聲明（get_supported_actions）
 
 data 為排序動作名數組，僅列適配器側有本地實現的標準動作：
 
-`delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
+`delete_message` / `get_file` / `get_group_info` / `get_group_list` / `get_group_member_info` / `get_group_member_list` / `get_self_info` / `get_status` / `get_supported_actions` / `get_user_info` / `get_version` / `upload_file`
 
 - `delete_message` 需額外 `chat_id` + `chat_type`（缺省返回 10003）；`upload_file` 自動判定 image/video/file 類別
 - 未實現的標準動作（見下節）在帳戶解析與網路之前本地返回 10002，不列入聲明
-- 平台端點（如 `/bot/send`）與 `yunhu.*` 擴展動作透傳開放 API，不列入聲明；`get_status` / `get_version` / `get_latest_events` 未實現（本地返回 10002）
+- 平台端點（如 `/bot/send`）與 `yunhu.*` 擴展動作透傳開放 API，不列入聲明
 - `send_message` 經 Send DSL 發送，不在 call_api 動作聲明內；`call_api("send_message")` 直調返回 10002
 
 #### 媒體訊息與防盜鏈（4.6.3）
@@ -380,16 +399,15 @@ img = await bot.call_api("get_file", file_id=seg["data"]["url"])
 raw_bytes = base64.b64decode(img["data"]["base64"])
 ```
 
-> **注意**：`get_self_info` / `get_user_info` / `get_group_info` 透過**非官方公開 Web API**（chat-web-go.jwzhd.com）實現，這些介面無需鑑權但非官方文件、可能隨平台更新變動；失敗時返回標準錯誤響應。
+> **注意**：`get_user_info` 透過**非官方公開 Web API**（chat-web-go.jwzhd.com）實現；`get_self_info` / `get_group_info` 已切換官方開放 API；`get_self_info` 失敗時回退公開 Web API。失敗統一返回標準錯誤響應。
 
 ### 不支援的標準動作
 
 以下標準動作雲湖無對應 API，呼叫時返回 `retcode=10002`（不支援的操作）：
 - `get_friend_list`（Bot 開放 API 的"機器人用戶列表"尚在待上線狀態）
-- `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
 - 頻道（Guild）體系動作：`get_guild_info` / `get_guild_list` / `set_guild_name` / `get_guild_member_info` / `get_guild_member_list` / `leave_guild` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `get_channel_member_info` / `get_channel_member_list` / `leave_channel`
-- 元動作 `get_status` / `get_version` / `get_latest_events`
+- 元動作 `get_latest_events`
 - `send_message`（僅 `call_api` 直調；發送請走 Send DSL）
 - `upload_file_fragmented` / `get_file_fragmented`（含 prepare/transfer/finish 階段方法；雲湖無分片傳輸介面）
 

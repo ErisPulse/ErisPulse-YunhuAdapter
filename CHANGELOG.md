@@ -33,6 +33,33 @@
 
 ---
 
+## [4.7.0] - 2026-12-13
+
+> 开发版本
+
+### 新增
+
+- 官方开放 API 群组能力：`get_group_list`（GET /bot/groups）、`get_group_member_list` / `get_group_member_info`（GET /group/members，需群主或管理员开启成员列表授权）
+- `get_self_info` 优先使用官方 GET /bot/info（含停用/封禁状态），启动 bot_id 获取不再依赖空群探测（探测保留为兜底）
+- `get_status` / `get_version` 本地实现；`get_supported_actions` 声明同步扩展
+- 群消息 @ 通知：发送时写入 `content.at` 用户 ID 列表（仅群聊生效）
+- 内容类型：文章（`yunhu_post`）、音视频通话（`yunhu_live`）与未知类型降级段（`yunhu_content`，含 alt_message）
+- 事件字段：`bot.setting` 解析 settingJson 并补充 group_name/avatar；快捷菜单补充 bot_id/sender_type/send_time/chat_type；按钮事件补充 recv_id/recv_type/msg_id
+
+### 变更
+
+- **行为变更**：标准按钮行归一化输出官方字段 `text` / `actionType`（link → 1、copy → 2、callback → 3 点击汇报）
+- **行为变更**：未识别事件不再产出 `type="unknown"`，改为 `notice` + `detail_type="yunhu.unrecognized_event"`（原始数据保留在 `yunhu_raw`）
+- `get_group_info` 改用官方 GET /group/info，data 增加 permissions / msg_type_limit / 封禁字段；`group_create_by` 保留为空串以兼容既有消费方
+- 媒体上传增加体积前置校验：图片 10MB、视频/文件 20MB（超限返回 10003）
+- `gag_group_member` 校验禁言时长仅接受 0/600/3600/21600/43200/-1
+
+### 修复
+
+- 官方错误码映射：1002 → 10003，1003/1004/1005/1007 → 34100（平台 message 透传，原始响应保留）
+
+---
+
 ## [4.6.10] - 2026-12-13
 
 ### 修复

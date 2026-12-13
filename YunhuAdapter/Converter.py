@@ -127,10 +127,11 @@ class YunhuConverter(BaseConverter):
         if handler:
             return handler(event_type, data.get("event", {}), onebot_event)
 
-        # 无法识别的事件：不再静默丢弃，返回 unknown 事件（原始数据保留在 yunhu_raw）并告警
+        # 无法识别的事件：按事件规范输出 notice 扩展通知（原始数据保留在 yunhu_raw）并告警
         logger.warning(f"未识别的云湖事件类型: {event_type}（映射: {mapped_type or '无'}）")
-        onebot_event["type"] = "unknown"
-        onebot_event["detail_type"] = mapped_type or event_type or "unknown"
+        onebot_event["type"] = "notice"
+        onebot_event["detail_type"] = "yunhu.unrecognized_event"
+        onebot_event["sub_type"] = ""
         return onebot_event
 
     def _handle_message_event(
@@ -225,6 +226,34 @@ class YunhuConverter(BaseConverter):
             form_data = self._build_form_data(content, msg_data)
             message_segments.append({"type": "yunhu_form", "data": form_data})
             alt_message.append(f"[表单:{form_data.get('name', '')}]")
+
+        elif content_type == "post":
+            post_data = {
+                "post_id": str(content.get("postId", "")),
+                "post_title": content.get("postTitle", ""),
+                "post_content": content.get("postContent", ""),
+                "post_content_type": content.get("postContentType", ""),
+            }
+            message_segments.append({"type": "yunhu_post", "data": post_data})
+            alt_message.append(f"[文章:{post_data['post_title']}]")
+
+        elif content_type in ("live_video", "live_audio"):
+            message_segments.append(
+                {
+                    "type": "yunhu_live",
+                    "data": {"content_type": content_type, "raw": content},
+                }
+            )
+            alt_message.append("[音视频通话]")
+
+        else:
+            message_segments.append(
+                {
+                    "type": "yunhu_content",
+                    "data": {"content_type": content_type, "raw": content},
+                }
+            )
+            alt_message.append(f"[不支持的消息类型:{content_type or 'unknown'}]")
 
         buttons = content.get("buttons")
         if buttons:
@@ -353,6 +382,7 @@ class YunhuConverter(BaseConverter):
                 else "friend_decrease",
                 "user_id": event_data.get("userId", ""),
                 "user_nickname": event_data.get("nickname", ""),
+                "user_avatar": event_data.get("avatarUrl", ""),
             }
         )
         return base_event
@@ -373,6 +403,7 @@ class YunhuConverter(BaseConverter):
                 "group_id": event_data.get("chatId", ""),
                 "user_id": event_data.get("userId", ""),
                 "user_nickname": event_data.get("nickname", ""),
+                "user_avatar": event_data.get("avatarUrl", ""),
                 "operator_id": "",
             }
         )
@@ -394,6 +425,9 @@ class YunhuConverter(BaseConverter):
                 "yunhu_button": {
                     "id": event_data.get("buttonId", ""),
                     "value": event_data.get("value", ""),
+                    "msg_id": event_data.get("msgId", ""),
+                    "recv_id": event_data.get("recvId", ""),
+                    "recv_type": event_data.get("recvType", ""),
                 },
             }
         )
@@ -449,6 +483,10 @@ class YunhuConverter(BaseConverter):
                     "id": event_data.get("menuId", ""),
                     "type": event_data.get("menuType", 1),
                     "action": event_data.get("menuAction", 1),
+                    "bot_id": event_data.get("botId", ""),
+                    "sender_type": event_data.get("senderType", ""),
+                    "send_time": event_data.get("sendTime", 0),
+                    "chat_type": event_data.get("chatType", ""),
                 },
             }
         )
@@ -458,15 +496,26 @@ class YunhuConverter(BaseConverter):
         self, event_type: str, event_data: Dict, base_event: Dict
     ) -> Dict:
         """
-        处理机器人设置事件
+        处理机器人设置事件（settingJson 为 JSON 字符串，解析失败保留原串）
         """
+        setting_raw = event_data.get("settingJson", "")
+        setting = setting_raw
+        if isinstance(setting_raw, str) and setting_raw:
+            try:
+                import json
+
+                setting = json.loads(setting_raw)
+            except (json.JSONDecodeError, ValueError):
+                setting = setting_raw
         base_event.update(
             {
                 "type": "notice",
                 "detail_type": "yunhu_bot_setting",
                 "group_id": event_data.get("groupId", ""),
+                "group_name": event_data.get("groupName", ""),
+                "group_avatar": event_data.get("avatarUrl", ""),
                 "user_nickname": event_data.get("nickname", ""),
-                "yunhu_setting": event_data.get("settingJson", {}),
+                "yunhu_setting": setting,
             }
         )
         return base_event

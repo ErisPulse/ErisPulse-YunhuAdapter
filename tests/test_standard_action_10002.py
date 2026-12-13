@@ -46,6 +46,8 @@ def _make_adapter():
     a = YunhuAdapter.__new__(YunhuAdapter)
     a._accounts_data = {}
     a._bot_ids = {}
+    a._ws_connections = {}
+    a._is_running = False
     a.base_url = "https://chat-go.example.invalid/open-apis/v1"
     a.logger = SimpleNamespace(
         debug=lambda *args, **kwargs: None,
@@ -80,7 +82,7 @@ async def test_undeclared_standard_actions_return_10002_locally():
     _forbid_account_resolution(a)
     _forbid_network(a)
     undeclared = [n for n in STANDARD_ACTIONS if n not in SUPPORTED_ACTIONS]
-    assert len(undeclared) == 24
+    assert len(undeclared) == 19
     for action in undeclared:
         resp = await a.call_api(
             action,
@@ -125,13 +127,22 @@ async def test_declared_actions_route_without_post_passthrough():
     async def _web_stub(*args, **kwargs):
         return {"code": -1, "msg": "stub"}
 
+    async def _official_stub(*args, **kwargs):
+        return {"code": -1, "msg": "stub"}
+
     a.Api._web_request = _web_stub
+    a.Api._official_get = _official_stub
 
     calls = {
         "get_supported_actions": {},
         "get_self_info": {},
         "get_user_info": {"user_id": "u1"},
         "get_group_info": {"group_id": "g1"},
+        "get_group_list": {},
+        "get_group_member_info": {"group_id": "g1", "user_id": "u1"},
+        "get_group_member_list": {"group_id": "g1"},
+        "get_status": {},
+        "get_version": {},
         "upload_file": {"type": "url", "name": "a.jpg"},
         "get_file": {},
         "delete_message": {},

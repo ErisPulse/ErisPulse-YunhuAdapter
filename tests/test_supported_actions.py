@@ -11,9 +11,14 @@ EXPECTED_ACTIONS = [
     "delete_message",
     "get_file",
     "get_group_info",
+    "get_group_list",
+    "get_group_member_info",
+    "get_group_member_list",
     "get_self_info",
+    "get_status",
     "get_supported_actions",
     "get_user_info",
+    "get_version",
     "upload_file",
 ]
 
@@ -59,10 +64,9 @@ async def test_unsupported_and_passthrough_not_declared():
     a = _make_adapter()
     data = (await a.call_api("get_supported_actions"))["data"]
     for action in (
-        "get_friend_list", "get_group_list", "get_group_member_info",
-        "get_group_member_list", "set_group_name", "leave_group",
+        "get_friend_list", "set_group_name", "leave_group",
         "upload_file_fragmented", "get_file_fragmented",
-        "get_status", "get_version", "get_latest_events", "send_message",
+        "get_latest_events", "send_message",
     ):
         assert action not in data
     assert data == sorted(set(data))

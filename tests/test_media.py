@@ -44,25 +44,30 @@ def test_media_data_carries_referer_hint():
 
 
 @pytest.mark.asyncio
-async def test_get_group_info_routed_to_web_api(monkeypatch):
-    """call_api("get_group_info") 必须走 Api 的公开 Web API 实现，而不是 POST 兜底"""
+async def test_get_group_info_routed_to_official_api(monkeypatch):
+    """call_api("get_group_info") 必须走官方 GET /group/info，而不是 POST 兜底"""
     from YunhuAdapter.Core import YunhuAdapter
 
     a = YunhuAdapter.__new__(YunhuAdapter)
     a._accounts_data = None  # 单账户解析路径
+    a._bot_ids = {}
     a.Api = YunhuAdapter.Api(a)
     a.logger = type("L", (), {"info": staticmethod(lambda *a, **k: None)})()
     calls = {}
 
-    async def fake_web_request(path, payload=None, method="POST"):
+    async def fake_official_get(self, path, query=None):
         calls["path"] = path
-        calls["payload"] = payload
-        return {"code": 1, "data": {"group": {"groupId": "g1", "name": "测试群", "headcount": 3}}, "msg": "success"}
+        calls["query"] = query
+        return {
+            "code": 1,
+            "data": {"groupId": "g1", "name": "测试群", "headcount": 3, "permissions": {}},
+            "msg": "success",
+        }
 
-    monkeypatch.setattr(a.Api, "_web_request", fake_web_request)
+    monkeypatch.setattr(YunhuAdapter.Api, "_official_get", fake_official_get)
     resp = await a.call_api("get_group_info", group_id="g1")
-    assert calls["path"] == "/v1/group/group-info"
-    assert calls["payload"] == {"groupId": "g1"}
+    assert calls["path"] == "/group/info"
+    assert calls["query"] == {"groupId": "g1"}
     assert resp["status"] == "ok"
     assert resp["data"]["group_id"] == "g1"
 

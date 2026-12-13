@@ -8,9 +8,9 @@ YunhuAdapter — адаптер на протоколе Yunhu. Он объеди
 
 ## Информация о документе
 
-- Версия модуля: 4.6.8
+- Версия модуля: 4.7.0
 - Мейнтейнер: ErisPulse
-- Последнее обновление: 2026-12-11
+- Последнее обновление: 2026-12-13
 
 ## Основная информация
 
@@ -59,6 +59,20 @@ async def handle_button(event):
 ```
 
 > Полное описание стандарта см. в стандарте межплатформенных компонентов взаимодействия.
+
+## Обновление официального открытого API v4.7.0
+
+Эта версия соответствует серверным API и полям событий официальной документации Yunhu v2:
+
+- **Официальные запросы групп**: `get_group_list` (GET /bot/groups), `get_group_member_list` / `get_group_member_info` (GET /group/members; требуется разрешение на список участников)
+- **Официальная информация о боте**: `get_self_info` использует GET /bot/info (включая статус остановки/блокировки); получение bot_id через официальный API, зондирование пустой группы оставлено только как резерв
+- **Официальная информация о группе**: `get_group_info` использует GET /group/info и возвращает разрешения, лимиты типов сообщений и статус блокировки
+- **@-уведомления**: при отправке в группу записывается список ID пользователей в `content.at`
+- **Кнопки**: нормализованные строки выводят `text` / `actionType` (1 ссылка, 2 копирование, 3 клик-отчёт); нативные `{text, actionType}` пробрасываются
+- **Типы контента**: добавлены `yunhu_post`, `yunhu_live` и резервный сегмент `yunhu_content`
+- **Коды ошибок**: 1002 → 10003; 1003/1004/1005/1007 → 34100 (message пробрасывается)
+- **Лимиты медиа**: изображения 10MB, видео/файлы 20MB; мьют принимает только 0/600/3600/21600/43200/-1
+- **Неизвестные события**: теперь `notice` с `detail_type="yunhu.unrecognized_event"` (без `type="unknown"`)
 
 ## Приведение к стандарту (4.6.2)
 
@@ -348,23 +362,28 @@ info = await yunhu.Api.Using("bot1").get_self_info()
 
 | Метод | Описание | Источник данных |
 |------|------|---------|
-| `get_self_info()` | Информация о самом боте | Публичный Web API (bot-info) |
+| `get_self_info()` | Информация о самом боте | Официальный открытый API (GET /bot/info; при ошибке — публичный Web API) |
 | `get_user_info(user_id)` | Информация о пользователе (запрос любого пользователя) | Публичный Web API (user/homepage) |
-| `get_group_info(group_id)` | Информация о группе | Публичный Web API (group-info) |
-| `upload_file(*, type, name, ...)` | Загрузка файла (автоопределение image/video/file); `call_api("upload_file", ...)` тот же маршрут | Открытый API бота |
+| `get_group_info(group_id)` | Информация о группе (профиль/разрешения/блокировка/лимиты) | Официальный открытый API (GET /group/info) |
+| `get_group_list(page=1, size=20)` | Список групп, где состоит бот | Официальный открытый API (GET /bot/groups) |
+| `get_group_member_list(group_id, page=1, size=100)` | Список участников (требуется разрешение) | Официальный открытый API (GET /group/members) |
+| `get_group_member_info(group_id, user_id)` | Информация об участнике (постраничный поиск) | Официальный открытый API (GET /group/members) |
+| `upload_file(*, type, name, ...)` | Загрузка файла (image/video/file; лимиты 10MB/20MB); `call_api("upload_file", ...)` тот же маршрут | Открытый API бота |
 | `get_file(file_id)` | Получение файла (file_id — это URL; скачивается с автоматическим Referer и возвращается в base64); `call_api("get_file", ...)` тот же маршрут | Проксированное скачивание |
 | `delete_message(message_id, *, chat_id, chat_type)` | Отзыв сообщения | Открытый API бота (/bot/recall) |
+| `get_status()` | Состояние работы (локальный ответ) | Локально адаптер |
+| `get_version()` | Информация о версии (локальный ответ) | Локально адаптер |
 | `get_supported_actions()` | Список поддерживаемых имён действий (локальный ответ, не зависит от аккаунтов и сети); `call_api("get_supported_actions")` то же | Локально адаптер |
 
 #### Декларация действий (get_supported_actions)
 
 data — отсортированный массив имён действий, перечисляющий только стандартные действия с локальной реализацией на стороне адаптера:
 
-`delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
+`delete_message` / `get_file` / `get_group_info` / `get_group_list` / `get_group_member_info` / `get_group_member_list` / `get_self_info` / `get_status` / `get_supported_actions` / `get_user_info` / `get_version` / `upload_file`
 
 - `delete_message` дополнительно требует `chat_id` + `chat_type` (при отсутствии возвращает 10003); `upload_file` автоматически определяет категорию image/video/file
 - Не реализованные стандартные действия (см. следующий раздел) локально возвращают 10002 до разрешения аккаунта и сети и не включаются в декларацию
-- Платформенные эндпоинты (например, `/bot/send`) и действия-расширения `yunhu.*` пробрасываются в открытый API и не включаются в декларацию; `get_status` / `get_version` / `get_latest_events` не реализованы (локально возвращают 10002)
+- Платформенные эндпоинты (например, `/bot/send`) и действия-расширения `yunhu.*` пробрасываются в открытый API и не включаются в декларацию
 - `send_message` отправляется через Send DSL и не входит в декларацию действий call_api; прямой вызов `call_api("send_message")` возвращает 10002
 
 #### Медиасообщения и защита от хотлинков (4.6.3)
@@ -380,16 +399,15 @@ img = await bot.call_api("get_file", file_id=seg["data"]["url"])
 raw_bytes = base64.b64decode(img["data"]["base64"])
 ```
 
-> **Внимание**: `get_self_info` / `get_user_info` / `get_group_info` реализованы через **неофициальный публичный Web API** (chat-web-go.jwzhd.com); эти интерфейсы не требуют аутентификации, но не документированы официально и могут меняться с обновлениями платформы; при неудаче возвращаются стандартные ответы с ошибкой.
+> **Внимание**: `get_user_info` реализован через **неофициальный публичный Web API** (chat-web-go.jwzhd.com); `get_self_info` / `get_group_info` используют официальный открытый API; `get_self_info` при ошибке откатывается к публичному Web API. При неудаче возвращаются стандартные ответы с ошибкой.
 
 ### Неподдерживаемые стандартные действия
 
 Для следующих стандартных действий у Yunhu нет соответствующего API; вызов возвращает `retcode=10002` (неподдерживаемая операция):
 - `get_friend_list` («список пользователей бота» открытого API бота ещё ожидает запуска)
-- `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
 - Действия гильдий/каналов: `get_guild_info` / `get_guild_list` / `set_guild_name` / `get_guild_member_info` / `get_guild_member_list` / `leave_guild` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `get_channel_member_info` / `get_channel_member_list` / `leave_channel`
-- Мета-действия `get_status` / `get_version` / `get_latest_events`
+- Мета-действие `get_latest_events`
 - `send_message` (только прямой `call_api`; для отправки используйте Send DSL)
 - `upload_file_fragmented` / `get_file_fragmented` (включая поэтапные методы prepare/transfer/finish; у Yunhu нет интерфейса фрагментированной передачи)
 

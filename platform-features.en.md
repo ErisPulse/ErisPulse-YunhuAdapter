@@ -8,9 +8,9 @@ YunhuAdapter is an adapter built on the Yunhu protocol. It integrates all Yunhu 
 
 ## Document Info
 
-- Module version: 4.6.8
+- Module version: 4.7.0
 - Maintainer: ErisPulse
-- Last updated: 2026-12-11
+- Last updated: 2026-12-13
 
 ## Basic Info
 
@@ -59,6 +59,20 @@ async def handle_button(event):
 ```
 
 > For the complete standard, see the cross-platform interaction component standard.
+
+## v4.7.0 Official Open API Upgrade
+
+This version aligns with the official Yunhu documentation v2 server APIs and event fields:
+
+- **Official group queries**: `get_group_list` (GET /bot/groups), `get_group_member_list` / `get_group_member_info` (GET /group/members; requires the member-list permission)
+- **Official bot info**: `get_self_info` uses GET /bot/info (includes disabled/banned status); bot_id detection uses the official endpoint, with the empty-group probe kept only as a fallback
+- **Official group info**: `get_group_info` uses GET /group/info and returns permissions, message type limits and ban status
+- **@ notifications**: group sends include `content.at` user ID list
+- **Buttons**: normalized rows output `text` / `actionType` (1 link, 2 copy, 3 click-report); native `{text, actionType}` structures pass through
+- **Content types**: new `yunhu_post`, `yunhu_live` and `yunhu_content` fallback segments
+- **Error codes**: platform 1002 → 10003; 1003/1004/1005/1007 → 34100 (message passed through)
+- **Media limits**: image upload 10MB, video/file 20MB; gag duration accepts only 0/600/3600/21600/43200/-1
+- **Unrecognized events**: emitted as `notice` with `detail_type="yunhu.unrecognized_event"` (no more `type="unknown"`)
 
 ## Standardization Alignment (4.6.2)
 
@@ -348,23 +362,28 @@ info = await yunhu.Api.Using("bot1").get_self_info()
 
 | Method | Description | Data source |
 |------|------|---------|
-| `get_self_info()` | Bot's own info | Public Web API (bot-info) |
+| `get_self_info()` | Bot's own info | Official open API (GET /bot/info; falls back to public Web API) |
 | `get_user_info(user_id)` | User info (any user queryable) | Public Web API (user/homepage) |
-| `get_group_info(group_id)` | Group info | Public Web API (group-info) |
-| `upload_file(*, type, name, ...)` | Upload a file (image/video/file auto-detected); `call_api("upload_file", ...)` same route | Bot open API |
+| `get_group_info(group_id)` | Group info (profile/permissions/ban/type limits) | Official open API (GET /group/info) |
+| `get_group_list(page=1, size=20)` | Groups the bot has joined | Official open API (GET /bot/groups) |
+| `get_group_member_list(group_id, page=1, size=100)` | Group members (requires permission) | Official open API (GET /group/members) |
+| `get_group_member_info(group_id, user_id)` | Single group member (paged scan) | Official open API (GET /group/members) |
+| `upload_file(*, type, name, ...)` | Upload a file (image/video/file; 10MB/20MB limits); `call_api("upload_file", ...)` same route | Bot open API |
 | `get_file(file_id)` | Get a file (file_id is the URL; downloaded with Referer automatically attached and returned as base64); `call_api("get_file", ...)` same route | Proxied download |
 | `delete_message(message_id, *, chat_id, chat_type)` | Recall a message | Bot open API (/bot/recall) |
+| `get_status()` | Runtime status (local) | Adapter local |
+| `get_version()` | Version info (local) | Adapter local |
 | `get_supported_actions()` | List of supported action names (answered locally, independent of accounts and network); `call_api("get_supported_actions")` same | Adapter local |
 
 #### Action declaration (get_supported_actions)
 
 data is a sorted array of action names, listing only standard actions with local implementations on the adapter side:
 
-`delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
+`delete_message` / `get_file` / `get_group_info` / `get_group_list` / `get_group_member_info` / `get_group_member_list` / `get_self_info` / `get_status` / `get_supported_actions` / `get_user_info` / `get_version` / `upload_file`
 
 - `delete_message` additionally requires `chat_id` + `chat_type` (returns 10003 when missing); `upload_file` auto-detects the image/video/file category
 - Unimplemented standard actions (see next section) return 10002 locally before account resolution and network, and are not listed in the declaration
-- Platform endpoints (e.g. `/bot/send`) and `yunhu.*` extension actions pass through to the open API and are not listed in the declaration; `get_status` / `get_version` / `get_latest_events` are unimplemented (answer 10002 locally)
+- Platform endpoints (e.g. `/bot/send`) and `yunhu.*` extension actions pass through to the open API and are not listed in the declaration
 - `send_message` is sent via the Send DSL and is not in the call_api action declaration; `call_api("send_message")` answers 10002
 
 #### Media messages and hotlink protection (4.6.3)
@@ -380,16 +399,15 @@ img = await bot.call_api("get_file", file_id=seg["data"]["url"])
 raw_bytes = base64.b64decode(img["data"]["base64"])
 ```
 
-> **Note**: `get_self_info` / `get_user_info` / `get_group_info` are implemented via an **unofficial public Web API** (chat-web-go.jwzhd.com); these interfaces need no authentication but are not officially documented and may change with platform updates; on failure they return standard error responses.
+> **Note**: `get_user_info` is implemented via an **unofficial public Web API** (chat-web-go.jwzhd.com); `get_self_info` / `get_group_info` use the official open API; `get_self_info` falls back to the public Web API on failure. Failures return standard error responses.
 
 ### Unsupported standard actions
 
 The following standard actions have no corresponding Yunhu API; calling them returns `retcode=10002` (unsupported operation):
 - `get_friend_list` (the Bot open API's "bot user list" is still pending launch)
-- `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
 - Guild/channel actions: `get_guild_info` / `get_guild_list` / `set_guild_name` / `get_guild_member_info` / `get_guild_member_list` / `leave_guild` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `get_channel_member_info` / `get_channel_member_list` / `leave_channel`
-- Meta actions `get_status` / `get_version` / `get_latest_events`
+- Meta action `get_latest_events`
 - `send_message` (direct `call_api` only; send via the Send DSL)
 - `upload_file_fragmented` / `get_file_fragmented` (including prepare/transfer/finish stage methods; Yunhu has no fragmented transfer interface)
 

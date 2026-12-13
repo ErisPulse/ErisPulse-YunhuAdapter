@@ -8,9 +8,9 @@ YunhuAdapter は云湖プロトコルに基づくアダプターで、すべて�
 
 ## ドキュメント情報
 
-- 対応モジュールバージョン: 4.6.8
+- 対応モジュールバージョン: 4.7.0
 - メンテナー: ErisPulse
-- 最終更新: 2026-12-11
+- 最終更新: 2026-12-13
 
 ## 基本情報
 
@@ -59,6 +59,20 @@ async def handle_button(event):
 ```
 
 > 完全な標準説明はクロスプラットフォームインタラクションコンポーネント標準を参照。
+
+## v4.7.0 公式オープン API アップグレード
+
+本バージョンは云湖公式ドキュメント v2 のサーバー API とイベントフィールドに準拠：
+
+- **公式グループ照会**：`get_group_list`（GET /bot/groups）、`get_group_member_list` / `get_group_member_info`（GET /group/members、メンバーリスト権限が必要）
+- **ボット情報の公式化**：`get_self_info` は GET /bot/info を使用（停止/封禁状態を含む）。bot_id 取得は公式 API を使用し、空グループ探索はフォールバックのみ
+- **グループ情報の公式化**：`get_group_info` は GET /group/info を使用し、権限・メッセージ種別制限・封禁状態を返す
+- **@ 通知**：グループ送信時に `content.at` ユーザー ID リストを書き込む
+- **ボタン仕様**：標準化されたボタン行は `text` / `actionType`（1 リンク、2 コピー、3 クリック報告）を出力。ネイティブ `{text, actionType}` はそのまま透過
+- **コンテンツ種別**：`yunhu_post`、`yunhu_live`、未知種別の `yunhu_content` フォールバックを追加
+- **エラーコード**：1002 → 10003、1003/1004/1005/1007 → 34100（message 透過）
+- **メディア制限**：画像 10MB、動画/ファイル 20MB。ミュート時間は 0/600/3600/21600/43200/-1 のみ
+- **未知イベント**：`notice` + `detail_type="yunhu.unrecognized_event"` に変更（`type="unknown"` は廃止）
 
 ## 標準化アラインメント（4.6.2）
 
@@ -348,23 +362,28 @@ info = await yunhu.Api.Using("bot1").get_self_info()
 
 | メソッド | 説明 | データソース |
 |------|------|---------|
-| `get_self_info()` | ボット自身情報 | 公開 Web API（bot-info） |
+| `get_self_info()` | ボット自身情報 | 公式オープン API（GET /bot/info。失敗時は公開 Web API へフォールバック） |
 | `get_user_info(user_id)` | ユーザー情報（任意ユーザー照会可能） | 公開 Web API（user/homepage） |
-| `get_group_info(group_id)` | グループ情報 | 公開 Web API（group-info） |
-| `upload_file(*, type, name, ...)` | ファイルアップロード（image/video/file 自動判定）。`call_api("upload_file", ...)` も同ルート | Bot オープン API |
+| `get_group_info(group_id)` | グループ情報（プロフィール/権限/封禁/種別制限） | 公式オープン API（GET /group/info） |
+| `get_group_list(page=1, size=20)` | ボット参加グループ一覧 | 公式オープン API（GET /bot/groups） |
+| `get_group_member_list(group_id, page=1, size=100)` | グループメンバー一覧（権限必要） | 公式オープン API（GET /group/members） |
+| `get_group_member_info(group_id, user_id)` | 単一メンバー情報（ページ走査） | 公式オープン API（GET /group/members） |
+| `upload_file(*, type, name, ...)` | ファイルアップロード（image/video/file、画像 10MB・動画/ファイル 20MB 上限）。`call_api("upload_file", ...)` も同ルート | Bot オープン API |
 | `get_file(file_id)` | ファイル取得（file_id は URL。Referer を自動付与してダウンロードし base64 で返す）。`call_api("get_file", ...)` も同ルート | プロキシダウンロード |
 | `delete_message(message_id, *, chat_id, chat_type)` | メッセージ撤回 | Bot オープン API（/bot/recall） |
+| `get_status()` | 実行状態（ローカル応答） | アダプターローカル |
+| `get_version()` | バージョン情報（ローカル応答） | アダプターローカル |
 | `get_supported_actions()` | 対応アクション名リスト（ローカル応答、アカウントとネットワークに依存しない）。`call_api("get_supported_actions")` も同様 | アダプターローカル |
 
 #### アクション宣言（get_supported_actions）
 
 data はソート済みアクション名配列で、アダプター側にローカル実装のある標準アクションのみ列挙：
 
-`delete_message` / `get_file` / `get_group_info` / `get_self_info` / `get_supported_actions` / `get_user_info` / `upload_file`
+`delete_message` / `get_file` / `get_group_info` / `get_group_list` / `get_group_member_info` / `get_group_member_list` / `get_self_info` / `get_status` / `get_supported_actions` / `get_user_info` / `get_version` / `upload_file`
 
 - `delete_message` は追加で `chat_id` + `chat_type` が必要（欠落時は 10003 を返す）。`upload_file` は image/video/file カテゴリを自動判定
 - 未実装の標準アクション（次節参照）はアカウント解決とネットワークの前にローカルで 10002 を返し、宣言に含めない
-- プラットフォームエンドポイント（例：`/bot/send`）と `yunhu.*` 拡張アクションはオープン API に透過し、宣言に含めない。`get_status` / `get_version` / `get_latest_events` は未実装（ローカルで 10002 を返す）
+- プラットフォームエンドポイント（例：`/bot/send`）と `yunhu.*` 拡張アクションはオープン API に透過し、宣言に含めない
 - `send_message` は Send DSL で送信し、call_api アクション宣言には含めない。`call_api("send_message")` 直呼びは 10002 を返す
 
 #### メディアメッセージとホットリンク防止（4.6.3）
@@ -380,16 +399,15 @@ img = await bot.call_api("get_file", file_id=seg["data"]["url"])
 raw_bytes = base64.b64decode(img["data"]["base64"])
 ```
 
-> **注意**：`get_self_info` / `get_user_info` / `get_group_info` は**非公式公開 Web API**（chat-web-go.jwzhd.com）経由で実装。これらのインターフェースは認証不要だが公式ドキュメントがなく、プラットフォーム更新で変動する可能性がある。失敗時は標準エラーレスポンスを返す。
+> **注意**：`get_user_info` は**非公式公開 Web API**（chat-web-go.jwzhd.com）経由で実装。`get_self_info` / `get_group_info` は公式オープン API を使用し、`get_self_info` の失敗時のみ公開 Web API にフォールバックする。失敗時は標準エラーレスポンスを返す。
 
 ### 非対応の標準アクション
 
 以下の標準アクションは云湖に対応 API がなく、呼び出し時は `retcode=10002`（非対応操作）を返す：
 - `get_friend_list`（Bot オープン API の「ボットユーザーリスト」はまだリリース待ち）
-- `get_group_list` / `get_group_member_info` / `get_group_member_list`
 - `set_group_name` / `leave_group`
 - ギルド（Guild）体系アクション：`get_guild_info` / `get_guild_list` / `set_guild_name` / `get_guild_member_info` / `get_guild_member_list` / `leave_guild` / `get_channel_info` / `get_channel_list` / `set_channel_name` / `get_channel_member_info` / `get_channel_member_list` / `leave_channel`
-- メタアクション `get_status` / `get_version` / `get_latest_events`
+- メタアクション `get_latest_events`
 - `send_message`（`call_api` 直呼びのみ。送信は Send DSL を使用）
 - `upload_file_fragmented` / `get_file_fragmented`（prepare/transfer/finish 段階メソッドを含む。云湖に分割転送インターフェースなし）
 
