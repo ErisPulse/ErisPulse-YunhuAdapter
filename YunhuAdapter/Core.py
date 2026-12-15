@@ -28,7 +28,7 @@ try:
 except ImportError:  # pragma: no cover
     spawn_background = None
 
-__version__ = "4.7.0"
+__version__ = "4.7.1"
 
 # 软依赖的框架最低版本（运行时检测，仅提示不强制）
 MIN_FRAMEWORK_VERSION = (2, 7, 1)
@@ -286,9 +286,8 @@ class YunhuAdapter(BaseAdapter):
     WS_RECONNECT_COOLDOWN = 300.0
     # 连接存活 ≥ WS_STABLE_SECS 秒视为稳定，断开后退避计数清零
     WS_STABLE_SECS = 60.0
-    # WS 心跳 ping 间隔；接收空闲超过 WS_RECEIVE_TIMEOUT 秒判定半开并触发重连
+    # WS 心跳 ping 间隔：底层 aiohttp 发送 ping 并等待 pong，超时以 ERROR 帧关闭连接
     WS_HEARTBEAT_SECS = 30.0
-    WS_RECEIVE_TIMEOUT = 90.0
     # 断开时关闭旧连接的等待上限
     WS_CLOSE_TIMEOUT = 5.0
 
@@ -3183,7 +3182,8 @@ class YunhuAdapter(BaseAdapter):
         """
         监听 Bot WS 消息流，断开后关闭旧连接并派生重连任务
 
-        接收空闲超过 WS_RECEIVE_TIMEOUT 秒判定半开连接并退出；
+        连接存活由底层 aiohttp 心跳（WS_HEARTBEAT_SECS）探测：pong 超时后以 ERROR 帧
+        结束 receive，本方法退出并触发重连；业务帧空闲不作为半开判据。
         连接存活超过 WS_STABLE_SECS 视为稳定，断开后退避计数清零，
         否则计数加一。_is_running 且账户启用 ws 模式时自动重连。
 
@@ -3197,13 +3197,7 @@ class YunhuAdapter(BaseAdapter):
 
         try:
             while True:
-                try:
-                    msg = await asyncio.wait_for(ws.receive(), timeout=self.WS_RECEIVE_TIMEOUT)
-                except asyncio.TimeoutError:
-                    self.logger.warning(
-                        f"Bot {bot_name} 接收空闲超过 {self.WS_RECEIVE_TIMEOUT:.0f} 秒，判定半开连接，触发重连"
-                    )
-                    break
+                msg = await ws.receive()
                 if msg.type == WSMessage.TEXT:
                     asyncio.create_task(self._ws_handle_message(msg.data, bot_name))
                 elif msg.type == WSMessage.CLOSE:

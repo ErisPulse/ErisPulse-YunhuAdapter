@@ -1,4 +1,4 @@
-"""异常路径：WS 断线/接收空闲超时/坏 JSON 消息/MIME 探测失败的留痕与软降级（离线桩）。"""
+"""异常路径：WS 断线/错误帧/坏 JSON 消息/MIME 探测失败的留痕与软降级（离线桩）。"""
 
 import asyncio
 import logging
@@ -7,6 +7,7 @@ import types
 import pytest
 
 import YunhuAdapter.Core as core
+from ErisPulse.Core.Bases.websocket import WSMessage
 from YunhuAdapter.Core import YunhuAdapter
 
 
@@ -62,26 +63,25 @@ async def test_ws_disconnect_logs_error_and_backs_off(monkeypatch, caplog):
 
 
 @pytest.mark.asyncio
-async def test_ws_listen_idle_timeout_warns_half_open(monkeypatch, caplog):
-    """超时：接收空闲超时记 warning 判定半开，监听正常退出不崩溃。"""
+async def test_ws_listen_error_frame_exits(monkeypatch, caplog):
+    """错误帧（如底层心跳 pong 超时）：记 error 并退出监听清理连接。"""
     adapter = make_adapter(monkeypatch)
     adapter._is_running = False
-    adapter.WS_RECEIVE_TIMEOUT = 0.01
 
-    class _HangWS:
+    class _ErrWS:
         closed = False
 
         async def receive(self):
-            await asyncio.sleep(3600)
+            return WSMessage(WSMessage.ERROR)
 
         async def close(self):
             self.closed = True
 
-    adapter._ws_connections["bot"] = _HangWS()
+    adapter._ws_connections["bot"] = _ErrWS()
     with caplog.at_level(logging.DEBUG):
         await asyncio.wait_for(adapter._ws_listen("bot"), timeout=2)
 
-    assert any(r.levelno == logging.WARNING and "半开" in r.message for r in caplog.records)
+    assert any(r.levelno == logging.ERROR and "WebSocket错误" in r.message for r in caplog.records)
     assert "bot" not in adapter._ws_connections
 
 

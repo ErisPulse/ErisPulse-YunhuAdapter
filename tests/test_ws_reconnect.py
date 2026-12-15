@@ -1,4 +1,4 @@
-"""云湖 WS 重连契约：指数退避+抖动+上限、上限后冷却再试探、旧连接关闭、半开判定、稳定后重置。"""
+"""云湖 WS 重连契约：指数退避+抖动+上限、上限后冷却再试探、旧连接关闭、错误帧重连、稳定后重置。"""
 
 import asyncio
 import logging
@@ -12,7 +12,7 @@ from YunhuAdapter.Core import YunhuAdapter
 
 
 class FakeWS:
-    """离线 WS 桩：receive 默认挂起（模拟半开），close 记录调用。"""
+    """离线 WS 桩：receive 默认挂起，close 记录调用。"""
 
     def __init__(self, first_msg=None):
         self.closed = False
@@ -139,10 +139,10 @@ async def test_connect_success_records_connected_at(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_listen_idle_timeout_detects_half_open_and_reconnects(monkeypatch):
+async def test_listen_error_frame_triggers_reconnect(monkeypatch):
+    """底层心跳超时以 ERROR 帧结束 receive：监听退出并清理重连（不再按业务帧空闲判定）"""
     adapter = make_adapter(monkeypatch)
-    adapter.WS_RECEIVE_TIMEOUT = 0.05
-    ws = FakeWS()
+    ws = FakeWS(first_msg=WSMessage(WSMessage.ERROR))
     adapter._ws_connections["bot"] = ws
     reconnected = []
 

@@ -8,9 +8,9 @@ YunhuAdapter is an adapter built on the Yunhu protocol. It integrates all Yunhu 
 
 ## Document Info
 
-- Module version: 4.7.0
+- Module version: 4.7.1
 - Maintainer: ErisPulse
-- Last updated: 2026-12-13
+- Last updated: 2026-12-15
 
 ## Basic Info
 
@@ -60,7 +60,7 @@ async def handle_button(event):
 
 > For the complete standard, see the cross-platform interaction component standard.
 
-## v4.7.0 Official Open API Upgrade
+## v4.7.1 Official Open API Upgrade
 
 This version aligns with the official Yunhu documentation v2 server APIs and event fields:
 
